@@ -8,8 +8,8 @@ from pydantic import BaseModel, ValidationError
 
 from auth_user_service.core.password_policy import (
     PASSWORD_MAX_BYTES,
-    PASSWORD_NOT_ENCODABLE_MESSAGE,
-    PASSWORD_TOO_LONG_MESSAGE,
+    NOT_ENCODABLE_MESSAGE,
+    TOO_LONG_MESSAGE,
     check_password_bytes,
     password_byte_problem,
 )
@@ -54,13 +54,13 @@ def test_at_or_under_72_bytes_passes(value: str) -> None:
     ids=["73-ascii", "37x2-bytes", "25x3-bytes", "19x4-bytes", "128-ascii"],
 )
 def test_over_72_bytes_is_refused_naming_the_limit(value: str) -> None:
-    assert password_byte_problem(value) == PASSWORD_TOO_LONG_MESSAGE
+    assert password_byte_problem(value) == TOO_LONG_MESSAGE
     with pytest.raises(ValueError, match="72 bytes"):
         check_password_bytes(value)
 
 
 def test_lone_surrogate_is_refused() -> None:
-    assert password_byte_problem("abcdefgh\ud800") == PASSWORD_NOT_ENCODABLE_MESSAGE
+    assert password_byte_problem("abcdefgh\ud800") == NOT_ENCODABLE_MESSAGE
     with pytest.raises(ValueError, match="Unicode"):
         check_password_bytes("abcdefgh\ud800")
 

@@ -17,10 +17,10 @@ from typing import Optional
 PASSWORD_MAX_BYTES = 72
 """The most UTF-8 bytes ``bcrypt`` accepts as a password."""
 
-PASSWORD_TOO_LONG_MESSAGE = (
+TOO_LONG_MESSAGE = (
     f"Password must be at most {PASSWORD_MAX_BYTES} bytes when UTF-8 encoded"
 )
-PASSWORD_NOT_ENCODABLE_MESSAGE = "Password must be valid Unicode text"
+NOT_ENCODABLE_MESSAGE = "Password must be valid Unicode text"
 
 
 def password_byte_problem(value: str) -> Optional[str]:
@@ -32,9 +32,9 @@ def password_byte_problem(value: str) -> Optional[str]:
         size = len(value.encode("utf-8"))
     except UnicodeEncodeError:
         # A lone surrogate has no UTF-8 form; the hash would raise on it too.
-        return PASSWORD_NOT_ENCODABLE_MESSAGE
+        return NOT_ENCODABLE_MESSAGE
     if size > PASSWORD_MAX_BYTES:
-        return PASSWORD_TOO_LONG_MESSAGE
+        return TOO_LONG_MESSAGE
     return None
 
 
