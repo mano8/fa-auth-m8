@@ -18,7 +18,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 Patch release for the red-team finding `R20`: a password over 72 bytes made
 sign-up, user creation, password change and password set fail with an
-unhandled `500`. It now answers `422`. `bcrypt` stays locked at `5.0.0`, and
+unhandled `500`. It now answers `422`, and no `422` repeats the refused
+value any more, on any route. `bcrypt` stays locked at `5.0.0`, and
 nothing is pre-hashed or truncated, so every stored hash keeps its meaning. No
 migration; `CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.0` and
 `fastapi-m8` `4.8.0` requirements as `2.5.0`.
@@ -44,6 +45,25 @@ migration; `CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.0` and
 - **`FIRST_SUPERUSER_PASSWORD` over 72 bytes stops startup** with an error
   that names the setting and the limit, never the value. Before, the
   bootstrap seed failed in the hash.
+
+### Security
+
+- **A `422` never repeats the refused value, on every route.** FastAPI's
+  default body echoed each refused field's `input`. On the password routes
+  that was the submitted password, in a browser-visible response. One
+  `RequestValidationError` handler (`core/validation_errors.py`) now keeps
+  `type`, `loc`, `msg` and `ctx`, and drops `input` and pydantic's `url`.
+  Clients that read `loc` and `msg` are unaffected.
+- **A lone surrogate answers `422`, not `500`, on every route.** The stdlib
+  JSON parser accepts a `"\ud800"` escape and pydantic refuses the string,
+  but the default body repeated it in `input`, could not encode it, and the
+  client got a `500`. Every string in the body is now made encodable (a lone
+  surrogate becomes U+FFFD), including a refused key in `loc`.
+- **A settings error never repeats a configured value.** pydantic's
+  `input_value=` of a model-level check is the whole input; its truncated
+  form still showed the tail of a secret. `Settings` sets
+  `hide_input_in_errors=True`, as `auth-sdk-m8` does after `3.4.0`, so it
+  holds on the `3.4.0` floor.
 
 ### Unchanged
 

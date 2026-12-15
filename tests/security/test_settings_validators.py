@@ -579,3 +579,14 @@ def test_first_superuser_password_lone_surrogate_rejected() -> None:
 def test_first_superuser_password_at_72_bytes_accepted() -> None:
     s = _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 68)
     assert len(s.FIRST_SUPERUSER_PASSWORD.get_secret_value().encode()) == 72
+
+
+def test_settings_errors_never_repeat_a_configured_value() -> None:
+    """pydantic's ``input_value=`` of a model-level check is the whole input."""
+    with pytest.raises(ValidationError) as info:
+        _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 69)
+    message = str(info.value)
+    assert "input_value" not in message
+    for name, value in _VALID_SETTINGS.items():
+        if isinstance(value, str) and len(value) >= 12:
+            assert value[-12:] not in message, name

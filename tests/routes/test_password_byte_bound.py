@@ -10,6 +10,7 @@ handler must never run. ``get_password_hash`` and ``verify_password`` are
 patched to prove that nothing is hashed or checked.
 """
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -181,6 +182,70 @@ def test_over_72_bytes_is_422_naming_the_limit(
     hash_, verify = crypto
     hash_.assert_not_called()
     verify.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ROUTES, ids=lambda c: c.id)
+def test_the_422_never_repeats_the_password(client_for, crypto, case) -> None:
+    password = "Zq7!" + "unique-sentinel-" * 5  # 84 bytes
+    response = _send(client_for(case), case, password)
+
+    assert response.status_code == 422
+    assert "unique-sentinel" not in response.text
+    for error in response.json()["detail"]:
+        assert set(error) <= {"type", "loc", "msg", "ctx"}
+
+
+@pytest.mark.parametrize("case", ROUTES, ids=lambda c: c.id)
+def test_lone_surrogate_is_422_not_500(client_for, crypto, case) -> None:
+    # The stdlib JSON parser accepts a lone ``\ud800`` escape; pydantic refuses
+    # the string. FastAPI's default 422 repeated it in ``input``, could not
+    # encode it, and answered 500.
+    body = json.dumps(case.body("PLACEHOLDER")).replace(
+        '"PLACEHOLDER"', '"abcdefgh\\ud800"'
+    )
+    response = client_for(case).request(
+        case.method,
+        _PREFIX + case.url,
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    errors = [e for e in response.json()["detail"] if e["loc"] == ["body", case.field]]
+    assert len(errors) == 1, response.json()
+    assert "unicode" in errors[0]["msg"].lower()
+    crypto[0].assert_not_called()
+    crypto[1].assert_not_called()
+
+
+def test_lone_surrogate_in_a_body_key_is_422_not_500(client_for, crypto) -> None:
+    """A refused key lands in ``loc``: it is made encodable there too."""
+    case = ROUTES[-1]  # private user create: a plain pydantic model
+    body = '{"email": "u@example.com", "full_name": "N", "pass\\ud800": "x"}'
+    response = client_for(case).request(
+        case.method,
+        _PREFIX + case.url,
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422, response.text
+    assert ["body", "password"] in [e["loc"] for e in response.json()["detail"]]
+
+
+def test_invalid_json_is_422_without_the_body(client_for, crypto) -> None:
+    case = ROUTES[0]
+    response = client_for(case).request(
+        case.method,
+        _PREFIX + case.url,
+        content='{"password": "unique-sentinel-1234", ',
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    assert error["type"] == "json_invalid"
+    assert "unique-sentinel" not in response.text
 
 
 @pytest.mark.parametrize("case", ROUTES, ids=lambda c: c.id)

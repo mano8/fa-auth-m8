@@ -125,6 +125,12 @@ the private `POST /private/users/` — accepts 8 to 128 characters **and at most
 encoded**; longer input answers `422` before the handler runs. See
 [Password length](#password-length).
 
+A refused request answers `422` with `{"detail": [...]}`, one entry per error, each with `type`,
+`loc`, `msg` and, when the check has one, `ctx`. Since `2.5.1` the body **never repeats the refused
+value**: FastAPI's default `input` (a password, a token) and pydantic's `url` are not sent. Every
+string in it is valid UTF-8 (a lone surrogate becomes U+FFFD), so a malformed body always answers
+`422`, never `500`.
+
 | Tag | Method | Path | Auth | Description |
 | --- | ------ | ---- | ---- | ----------- |
 | meta | GET | `/meta` | — | Static service/version/contract identity (`ServiceMeta`) for client compat checks; cacheable, read pre-auth |
