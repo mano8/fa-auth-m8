@@ -582,7 +582,12 @@ def test_first_superuser_password_at_72_bytes_accepted() -> None:
 
 
 def test_settings_errors_never_repeat_a_configured_value() -> None:
-    """pydantic's ``input_value=`` of a model-level check is the whole input."""
+    """pydantic's ``input_value=`` of a model-level check is the whole input.
+
+    ``hide_input_in_errors`` comes from ``CommonSettings`` (auth-sdk-m8 3.4.1)
+    and survives this service's own ``model_config``: pydantic merges them.
+    """
+    assert Settings.model_config.get("hide_input_in_errors") is True
     with pytest.raises(ValidationError) as info:
         _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 69)
     message = str(info.value)

@@ -188,11 +188,8 @@ class Settings(ObservabilitySettingsMixin, CommonSettings):
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="forbid",
-        # A settings error never repeats a configured value: pydantic's
-        # ``input_value=`` of a model-level check is the whole input, every
-        # secret included (auth-sdk-m8 sets the same on CommonSettings after
-        # 3.4.0; this keeps it true on the 3.4.0 floor).
-        hide_input_in_errors=True,
+        # hide_input_in_errors=True is inherited from CommonSettings
+        # (auth-sdk-m8 >= 3.4.1): a settings error never repeats a value.
     )
 
     # Extend validation lists

@@ -21,8 +21,8 @@ sign-up, user creation, password change and password set fail with an
 unhandled `500`. It now answers `422`, and no `422` repeats the refused
 value any more, on any route. `bcrypt` stays locked at `5.0.0`, and
 nothing is pre-hashed or truncated, so every stored hash keeps its meaning. No
-migration; `CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.0` and
-`fastapi-m8` `4.8.0` requirements as `2.5.0`.
+migration; `CONTRACT_VERSION` stays `"2.0"`. Requires `auth-sdk-m8` `3.4.1`;
+the examples require `fastapi-m8` `4.8.1`.
 
 ### Fixed
 
@@ -59,11 +59,11 @@ migration; `CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.0` and
   but the default body repeated it in `input`, could not encode it, and the
   client got a `500`. Every string in the body is now made encodable (a lone
   surrogate becomes U+FFFD), including a refused key in `loc`.
-- **A settings error never repeats a configured value.** pydantic's
-  `input_value=` of a model-level check is the whole input; its truncated
-  form still showed the tail of a secret. `Settings` sets
-  `hide_input_in_errors=True`, as `auth-sdk-m8` does after `3.4.0`, so it
-  holds on the `3.4.0` floor.
+- **A settings error never repeats a configured value** (through
+  `auth-sdk-m8` `3.4.1`). pydantic's `input_value=` of a model-level check is
+  the whole input; its truncated form still showed the tail of a secret.
+  `CommonSettings` now sets `hide_input_in_errors=True`, and this service's
+  `Settings` inherits it.
 
 ### Unchanged
 
@@ -81,6 +81,16 @@ migration; `CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.0` and
   bytes of the old one and changes it.
 - The OpenAPI description of each password field states the 72-byte limit.
 - Published-image pins move to `tepochtli/fa-auth-m8:2.5.1`.
+
+### Dependencies
+
+- `auth-sdk-m8` floor `>=3.4.1,<4.0.0`; the hashed lock pins `3.4.1`.
+- `examples/fastapi_full` and `examples/fastapi_minimal`: `fastapi-m8` floor
+  `>=4.8.1,<5.0.0`; the example lock pins `fastapi-m8` `4.8.1` and
+  `auth-sdk-m8` `3.4.1`. The database-integration workflow installs the same
+  range.
+- Both locks moved narrowly (`pip-compile --upgrade-package`): no other pin
+  changed.
 
 ---
 
