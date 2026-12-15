@@ -9,6 +9,7 @@ import uvicorn
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from auth_user_service.routes import api_router
 from auth_user_service.core.config import settings
 from auth_user_service.core.client_ip import TrustedProxyMiddleware
+from auth_user_service.core.validation_errors import public_validation_errors
 from auth_user_service.events import get_hub, init_hub
 from auth_user_service.events import metrics as _event_metrics
 from auth_user_service.services import outbox_metrics as _outbox_metrics
@@ -483,6 +485,24 @@ async def custom_error_handler(
         status_code=exc.status_code,
         content={"detail": exc.detail},
         headers=headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Answer a refused request with ``422`` that never repeats the refused value.
+
+    FastAPI's default body echoes each refused ``input`` (a password, on the
+    password routes) and fails to encode a lone surrogate, which turned the
+    ``422`` into a ``500``. Each error keeps ``type``, ``loc``, ``msg`` and
+    ``ctx`` (see ``core/validation_errors.py``).
+    """
+    del request  # the response does not depend on the request
+    return JSONResponse(
+        status_code=422,
+        content={"detail": public_validation_errors(exc.errors())},
     )
 
 

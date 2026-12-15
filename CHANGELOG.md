@@ -14,6 +14,86 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.5.1] - 2026-12-15
+
+Patch release for the red-team finding `R20`: a password over 72 bytes made
+sign-up, user creation, password change and password set fail with an
+unhandled `500`. It now answers `422`, and no `422` repeats the refused
+value any more, on any route. `bcrypt` stays locked at `5.0.0`, and
+nothing is pre-hashed or truncated, so every stored hash keeps its meaning. No
+migration; `CONTRACT_VERSION` stays `"2.0"`. Requires `auth-sdk-m8` `3.4.1`;
+the examples require `fastapi-m8` `4.8.1`.
+
+### Fixed
+
+- **A password over 72 UTF-8 bytes answers `422`, not `500`** (`R20`). `bcrypt`
+  `5.0.0`, locked since `1.1.0`, raises `ValueError` for input over 72 bytes,
+  and `get_password_hash` did not catch it. The schemas allow 8 to 128
+  characters, and one UTF-8 character takes up to 4 bytes, so 73 ASCII
+  characters, or 37 two-byte ones, passed validation and failed in the hash.
+  One shared check (`core/password_policy.py`) now refuses more than 72 UTF-8
+  bytes on every password field, before the handler runs: nothing is locked,
+  throttled, hashed or written. The error is on the field and its message
+  names the limit (`Password must be at most 72 bytes when UTF-8 encoded`).
+  The fields:
+  - `password`: `POST /users/new_user/`, `POST /users/signup/`,
+    `PATCH /users/update/{user_id}/` and the private `POST /private/users/`;
+  - `current_password`: `PATCH /profile/update/me/` and
+    `PATCH /profile/me/password/`;
+  - `new_password`: `PATCH /profile/me/password/`, and the `NewPassword`
+    reset schema (no route uses it yet).
+- **`FIRST_SUPERUSER_PASSWORD` over 72 bytes stops startup** with an error
+  that names the setting and the limit, never the value. Before, the
+  bootstrap seed failed in the hash.
+
+### Security
+
+- **A `422` never repeats the refused value, on every route.** FastAPI's
+  default body echoed each refused field's `input`. On the password routes
+  that was the submitted password, in a browser-visible response. One
+  `RequestValidationError` handler (`core/validation_errors.py`) now keeps
+  `type`, `loc`, `msg` and `ctx`, and drops `input` and pydantic's `url`.
+  Clients that read `loc` and `msg` are unaffected.
+- **A lone surrogate answers `422`, not `500`, on every route.** The stdlib
+  JSON parser accepts a `"\ud800"` escape and pydantic refuses the string,
+  but the default body repeated it in `input`, could not encode it, and the
+  client got a `500`. Every string in the body is now made encodable (a lone
+  surrogate becomes U+FFFD), including a refused key in `loc`.
+- **A settings error never repeats a configured value** (through
+  `auth-sdk-m8` `3.4.1`). pydantic's `input_value=` of a model-level check is
+  the whole input; its truncated form still showed the tail of a secret.
+  `CommonSettings` now sets `hide_input_in_errors=True`, and this service's
+  `Settings` inherits it.
+
+### Unchanged
+
+- `POST /login/access-token` takes no new bound. An over-long password is
+  checked like any other and fails as a wrong password, with the same answer.
+
+### Documentation
+
+- README: [Password length](README.md#password-length), with the API note and
+  an **operator note** for an account whose password was set above 72 bytes
+  before `1.1.0`, when the older `bcrypt` silently hashed only the first 72
+  bytes. Such an account cannot sign in with its full password under `bcrypt`
+  `5.0.0`. An administrator sets a new password with
+  `PATCH /users/update/{user_id}/`, or the user signs in with the first 72
+  bytes of the old one and changes it.
+- The OpenAPI description of each password field states the 72-byte limit.
+- Published-image pins move to `tepochtli/fa-auth-m8:2.5.1`.
+
+### Dependencies
+
+- `auth-sdk-m8` floor `>=3.4.1,<4.0.0`; the hashed lock pins `3.4.1`.
+- `examples/fastapi_full` and `examples/fastapi_minimal`: `fastapi-m8` floor
+  `>=4.8.1,<5.0.0`; the example lock pins `fastapi-m8` `4.8.1` and
+  `auth-sdk-m8` `3.4.1`. The database-integration workflow installs the same
+  range.
+- Both locks moved narrowly (`pip-compile --upgrade-package`): no other pin
+  changed.
+
+---
+
 ## [2.5.0] - 2026-12-08
 
 OAuth release. Google sign-in no longer sends an empty avatar or name to the

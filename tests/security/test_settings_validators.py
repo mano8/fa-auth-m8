@@ -549,3 +549,49 @@ def test_google_disabled_needs_no_redirect_uri() -> None:
     s = _make()
     assert s.GOOGLE_CLIENT_ID is None
     assert s.GOOGLE_OAUTH_REDIRECT_URI == ""
+
+
+# ── FIRST_SUPERUSER_PASSWORD byte bound (R20) ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["Aa1!" + "x" * 69, "Aa1!" + "é" * 35],
+    ids=["73-ascii-bytes", "74-bytes-multibyte"],
+)
+def test_first_superuser_password_over_72_bytes_rejected(password: str) -> None:
+    """bcrypt refuses it, so the bootstrap seed would fail: refuse it at startup."""
+    with pytest.raises(ValidationError) as info:
+        _make(FIRST_SUPERUSER_PASSWORD=password)
+    message = str(info.value)
+    assert "FIRST_SUPERUSER_PASSWORD" in message
+    assert "72 bytes" in message
+
+
+def test_first_superuser_password_lone_surrogate_rejected() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="FIRST_SUPERUSER_PASSWORD: Password must be valid Unicode",
+    ):
+        _make(FIRST_SUPERUSER_PASSWORD="Aa1!xxxx\ud800")
+
+
+def test_first_superuser_password_at_72_bytes_accepted() -> None:
+    s = _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 68)
+    assert len(s.FIRST_SUPERUSER_PASSWORD.get_secret_value().encode()) == 72
+
+
+def test_settings_errors_never_repeat_a_configured_value() -> None:
+    """pydantic's ``input_value=`` of a model-level check is the whole input.
+
+    ``hide_input_in_errors`` comes from ``CommonSettings`` (auth-sdk-m8 3.4.1)
+    and survives this service's own ``model_config``: pydantic merges them.
+    """
+    assert Settings.model_config.get("hide_input_in_errors") is True
+    with pytest.raises(ValidationError) as info:
+        _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 69)
+    message = str(info.value)
+    assert "input_value" not in message
+    for name, value in _VALID_SETTINGS.items():
+        if isinstance(value, str) and len(value) >= 12:
+            assert value[-12:] not in message, name
