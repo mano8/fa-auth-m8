@@ -549,3 +549,33 @@ def test_google_disabled_needs_no_redirect_uri() -> None:
     s = _make()
     assert s.GOOGLE_CLIENT_ID is None
     assert s.GOOGLE_OAUTH_REDIRECT_URI == ""
+
+
+# ── FIRST_SUPERUSER_PASSWORD byte bound (R20) ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["Aa1!" + "x" * 69, "Aa1!" + "é" * 35],
+    ids=["73-ascii-bytes", "74-bytes-multibyte"],
+)
+def test_first_superuser_password_over_72_bytes_rejected(password: str) -> None:
+    """bcrypt refuses it, so the bootstrap seed would fail: refuse it at startup."""
+    with pytest.raises(ValidationError) as info:
+        _make(FIRST_SUPERUSER_PASSWORD=password)
+    message = str(info.value)
+    assert "FIRST_SUPERUSER_PASSWORD" in message
+    assert "72 bytes" in message
+
+
+def test_first_superuser_password_lone_surrogate_rejected() -> None:
+    with pytest.raises(
+        ValidationError,
+        match="FIRST_SUPERUSER_PASSWORD: Password must be valid Unicode",
+    ):
+        _make(FIRST_SUPERUSER_PASSWORD="Aa1!xxxx\ud800")
+
+
+def test_first_superuser_password_at_72_bytes_accepted() -> None:
+    s = _make(FIRST_SUPERUSER_PASSWORD="Aa1!" + "x" * 68)
+    assert len(s.FIRST_SUPERUSER_PASSWORD.get_secret_value().encode()) == 72

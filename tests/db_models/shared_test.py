@@ -23,5 +23,13 @@ class TestNewPassword:
             NewPassword(token="tok", new_password="x" * 129)
 
     def test_long_valid_password(self):
-        np = NewPassword(token="tok", new_password="a" * 128)
-        assert len(np.new_password) == 128
+        # The longest password bcrypt can hash: 72 UTF-8 bytes (R20).
+        np = NewPassword(token="tok", new_password="a" * 72)
+        assert len(np.new_password) == 72
+
+    def test_128_characters_over_72_bytes_refused(self):
+        """Within the 128-character bound, but bcrypt refuses it (R20)."""
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="72 bytes"):
+            NewPassword(token="tok", new_password="a" * 128)

@@ -42,6 +42,7 @@ from auth_sdk_m8.utils.email import normalize_email
 
 from auth_user_service.core.config import settings
 from auth_user_service.core.consumer_registry import get_consumer_registry
+from auth_user_service.core.password_policy import check_password_bytes
 from auth_user_service.core.deps import (
     SessionDep,
     _apply_rate_limit,
@@ -133,6 +134,12 @@ class PrivateUserCreate(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     full_name: str
     is_verified: bool = False
+
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
 
     @field_validator("email", mode="before")
     @classmethod

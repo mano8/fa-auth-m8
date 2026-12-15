@@ -25,6 +25,7 @@ from auth_sdk_m8.observability.settings import ObservabilitySettingsMixin
 from auth_sdk_m8.schemas.auth import ASYMMETRIC_ALGORITHMS
 from auth_sdk_m8.security.consumer_auth import MAX_DIGESTS_PER_CLIENT
 from auth_user_service.core.key_ids import derive_kid, public_key_kind
+from auth_user_service.core.password_policy import password_byte_problem
 from auth_user_service.core.trusted_proxies import (
     DEFAULT_TRUSTED_PROXY_IPS,
     IPNetwork,
@@ -371,6 +372,21 @@ class Settings(ObservabilitySettingsMixin, CommonSettings):
                 "METRICS_SCRAPE_CREDENTIAL must not equal PRIVATE_API_SECRET — "
                 "operational credentials must be separately rotatable (plan 9.3)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _first_superuser_password_fits_bcrypt(self) -> "Settings":
+        """Fail startup when FIRST_SUPERUSER_PASSWORD cannot be hashed (R20).
+
+        The bootstrap seeds the first superuser with this password; ``bcrypt``
+        refuses one over 72 UTF-8 bytes, so it would fail later in the seed.
+        The message names the setting and the limit, never the value.
+        """
+        problem = password_byte_problem(
+            self.FIRST_SUPERUSER_PASSWORD.get_secret_value()
+        )
+        if problem is not None:
+            raise ValueError(f"FIRST_SUPERUSER_PASSWORD: {problem}")
         return self
 
     @model_validator(mode="after")

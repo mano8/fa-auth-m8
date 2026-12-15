@@ -17,6 +17,7 @@ from auth_sdk_m8.schemas.base import AuthProviderType, ProviderId, RoleType
 from auth_sdk_m8.models.shared import TimestampMixin
 from auth_sdk_m8.utils.email import normalize_email
 from auth_user_service.core.db_utils import get_table_args, prefixed_tables
+from auth_user_service.core.password_policy import check_password_bytes
 from auth_user_service.db_models.provider import (
     PROVIDER_ID_MAX_LENGTH,
     ProviderIdType,
@@ -158,13 +159,19 @@ class UserCreate(UserBase):
         default=None,
         min_length=8,
         max_length=128,
-        description="Plain-text password (hashed internally)",
+        description="Plain-text password (hashed internally); at most 72 UTF-8 bytes",
     )
     oauth_user_id: Optional[str] = Field(
         default=None,
         max_length=256,
         description="OAuth provider user identifier",
     )
+
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
 
     @model_validator(mode="after")
     def check_provider_fields(self) -> "UserCreate":
@@ -263,8 +270,18 @@ class UserRegister(SQLModel):
         return normalize_email(v)
 
     password: str = Field(
-        ..., min_length=8, max_length=128, description="Plain-text password"
+        ...,
+        min_length=8,
+        max_length=128,
+        description="Plain-text password; at most 72 UTF-8 bytes",
     )
+
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
+
     full_name: Optional[str] = Field(
         default=None, max_length=100, description="User full name"
     )
@@ -304,13 +321,21 @@ class UserUpdate(SQLModel):
         default=None,
         min_length=8,
         max_length=128,
-        description="New plain-text password (if provider=PASSWORD)",
+        description="New plain-text password (if provider=PASSWORD); at most 72 UTF-8 "
+        "bytes",
     )
     oauth_user_id: Optional[str] = Field(
         default=None,
         max_length=256,
         description="OAuth provider user ID (if provider is an OAuth provider)",
     )
+
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
+
     role: Optional[RoleType] = Field(
         default=None,
         description="New role for the user (admin only)",
@@ -407,8 +432,14 @@ class UserUpdateMe(SQLModel):
         min_length=8,
         max_length=128,
         description="Existing password, required when a PASSWORD account changes "
-        "its email. Checked, never stored.",
+        "its email. Checked, never stored. At most 72 UTF-8 bytes.",
     )
+
+    @field_validator("current_password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
 
     @field_validator("avatar", mode="before")
     @classmethod
@@ -426,14 +457,20 @@ class UpdatePassword(SQLModel):
         ...,
         min_length=8,
         max_length=128,
-        description="Existing password to validate identity",
+        description="Existing password to validate identity; at most 72 UTF-8 bytes",
     )
     new_password: str = Field(
         ...,
         min_length=8,
         max_length=128,
-        description="New password to replace the existing one",
+        description="New password to replace the existing one; at most 72 UTF-8 bytes",
     )
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def _password_fits_bcrypt(cls, v: Optional[str]) -> Optional[str]:
+        """Refuse a password over 72 UTF-8 bytes with ``422`` (R20)."""
+        return check_password_bytes(v)
 
 
 class User(UserBase, table=True):

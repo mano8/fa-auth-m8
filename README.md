@@ -120,6 +120,11 @@ The `TOKEN_MODE` column in the table above controls how tokens are validated acr
 
 All routes are prefixed with `API_PREFIX` (default `/user`).
 
+Every password input — `password`, `current_password` and `new_password` on the routes below, and
+the private `POST /private/users/` — accepts 8 to 128 characters **and at most 72 bytes once UTF-8
+encoded**; longer input answers `422` before the handler runs. See
+[Password length](#password-length).
+
 | Tag | Method | Path | Auth | Description |
 | --- | ------ | ---- | ---- | ----------- |
 | meta | GET | `/meta` | — | Static service/version/contract identity (`ServiceMeta`) for client compat checks; cacheable, read pre-auth |
@@ -507,7 +512,7 @@ Or use `bash init.sh` in any asymmetric stack — it generates the correct key t
 | Variable | Required | Description |
 | -------- | -------- | ----------- |
 | `FIRST_SUPERUSER` | yes | Email of the bootstrap superuser — used only on first run |
-| `FIRST_SUPERUSER_PASSWORD` | yes | Password of the bootstrap superuser — used only on first run |
+| `FIRST_SUPERUSER_PASSWORD` | yes | Password of the bootstrap superuser — used only on first run. At most 72 bytes once UTF-8 encoded ([Password length](#password-length)) |
 | `GOOGLE_CLIENT_ID` | no | Google OAuth2 client ID. Set it together with `GOOGLE_CLIENT_SECRET`, or neither — startup fails with only one. |
 | `GOOGLE_CLIENT_SECRET` | no | Google OAuth2 client secret. Set it together with `GOOGLE_CLIENT_ID`. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | when Google is set | Fixed backend callback URI for native-app PKCE OAuth. Must match Google Console exactly: an absolute URL with a host and no fragment, and `https` unless `ENVIRONMENT=local`. **Required whenever the Google credentials are set** — startup fails without it. It is never derived from the request `Host`. |
@@ -1166,6 +1171,34 @@ update that would change the email **and** set a password answers
 `400 email_password_change_combined` and applies nothing, for every actor and every target role.
 An email or password update takes the user-row lock and re-reads the row first, so the comparison
 and the `auth_generation` bump see concurrent changes.
+
+### Password length
+
+Passwords are hashed with `bcrypt` (`5.0.0` in the shipped lock), which refuses input longer than
+**72 bytes**. A password field takes 8 to 128 characters, but one UTF-8 character is 1 to 4 bytes,
+so the byte limit is checked as well: 72 ASCII characters fit, 37 two-byte characters (`é`) do not.
+
+- Every password field of every request schema refuses more than 72 UTF-8 bytes with `422`, before
+  the handler runs: nothing is locked, throttled, hashed or written. The error is on the field
+  (`loc` `["body", "<field>"]`) and its message names the limit: `Password must be at most 72
+  bytes when UTF-8 encoded`. Before `2.5.1`, such a password failed in the hash with a `500`.
+- The password is never truncated or pre-hashed, so a stored hash keeps its meaning.
+- `POST /login/access-token` is unchanged: an over-long password is checked like any other and
+  fails as a wrong password, with the same answer.
+- `FIRST_SUPERUSER_PASSWORD` over 72 bytes stops startup with an error that names the setting and
+  the limit, never the value.
+
+**Operator note — accounts whose password was set above 72 bytes.** Releases before `1.1.0` locked
+an older `bcrypt` that silently hashed only the first 72 bytes of a longer password. The current
+`bcrypt` refuses the full password instead, so such an account can no longer sign in with it. Two
+ways back in:
+
+- an administrator sets a new password of at most 72 bytes with `PATCH /users/update/{user_id}/`
+  (it revokes the account's sessions and API keys, as every password set does). There is no
+  self-service reset route yet;
+- or the user signs in with the **first 72 bytes** of the old password, which the stored hash still
+  matches, then changes it with `PATCH /profile/me/password/`. This works only when byte 72 does
+  not fall inside a multibyte character.
 
 ### Password change
 
