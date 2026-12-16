@@ -14,7 +14,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [2.5.2] - 2026-12-16
+
+Patch release for a defect seen live on `2.5.1` (`D-X13-3`): a provider
+sign-in that the user cancels or that fails came back to the API with a `422`
+instead of returning to the client. No migration, no settings key;
+`CONTRACT_VERSION` stays `"2.0"`. Same `auth-sdk-m8` `3.4.1` and `fastapi-m8`
+`4.8.1` requirements as `2.5.1`.
 
 ### Fixed
 
@@ -34,6 +40,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - One `INFO` line `event=<provider>_login.not_completed error=<code>`; only
     an RFC 6749-shaped code is logged (else `other`, or `missing`). A new
     `oauth_attempts_total` result, `not_completed`.
+
+### Documentation
+
+- Published-image pins move to `tepochtli/fa-auth-m8:2.5.2`.
 
 ---
 
