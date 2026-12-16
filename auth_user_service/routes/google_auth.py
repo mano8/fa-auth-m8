@@ -6,14 +6,15 @@ Identical behaviour to ``GET /oauth/google/callback/``
 path keeps working. Deprecated, not removed.
 """
 
-from typing import Annotated
-
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 from fastapi.responses import RedirectResponse
 
 from auth_user_service.core.deps import SessionDep
 from auth_user_service.routes.oauth import (
+    CodeQuery,
+    ProviderErrorQuery,
     RegistryDep,
+    StateQuery,
     complete_callback,
     require_google,
 )
@@ -25,8 +26,11 @@ router = APIRouter(prefix="/google-auth", tags=["google-auth"])
 async def google_auth_callback(
     session: SessionDep,
     registry: RegistryDep,
-    code: Annotated[str, Query(min_length=1, max_length=4096)],
-    state: Annotated[str, Query(min_length=1, max_length=256)],
+    state: StateQuery,
+    code: CodeQuery = None,
+    error: ProviderErrorQuery = None,
 ) -> RedirectResponse:
     """Google's redirect back; alias of ``GET /oauth/google/callback/``."""
-    return await complete_callback(session, require_google(registry), code, state)
+    return await complete_callback(
+        session, require_google(registry), code, state, provider_error=error
+    )

@@ -14,6 +14,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A cancelled or failed provider sign-in returns to the client instead of a
+  `422` page** ([#161](https://github.com/mano8/fa-auth-m8/issues/161)). A provider that does not complete the sign-in redirects to the
+  callback with `error` and `state` and no `code` (RFC 6749 §4.1.2.1), e.g.
+  Google's `error=access_denied` when the user cancels or denies consent. The
+  callback required `code`, so FastAPI answered `422` and the browser stayed on
+  the API's JSON. Seen live on `2.5.1`.
+  - `code` is optional and `error` is accepted on `GET /oauth/{provider}/callback/`,
+    on its form `POST`, and on the deprecated `GET /google-auth/oauth-callback/`.
+    `state` stays required, and both stay bounded.
+  - Without a code, the `state` is checked as before: an unknown, expired or
+    other provider's state is still `400`. The OAuth session is then consumed,
+    so the state cannot be redeemed later, and the answer is the same `303` to
+    `<redirect_target>#auth_error=<code>` a refusal gets.
+  - One `INFO` line `event=<provider>_login.not_completed error=<code>`; only
+    an RFC 6749-shaped code is logged (else `other`, or `missing`). A new
+    `oauth_attempts_total` result, `not_completed`.
+
+---
+
 ## [2.5.1] - 2026-12-15
 
 Patch release for the red-team finding `R20`: a password over 72 bytes made

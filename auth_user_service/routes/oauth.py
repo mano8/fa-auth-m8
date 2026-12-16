@@ -104,6 +104,10 @@ _OAUTH_AUTH_ERROR_CODE = "oauth_signin_failed"
 # Bounds on what the provider's redirect may carry (SEC-VALIDATE-UNTRUSTED-INPUT).
 _MAX_CODE_LENGTH = 4096
 _MAX_STATE_LENGTH = 256
+_MAX_PROVIDER_ERROR_LENGTH = 256
+# An RFC 6749 §4.1.2.1 error code (``access_denied``, ``server_error``...). Only
+# a value of this shape is logged; anything else is logged as ``other``.
+_PROVIDER_ERROR_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 # Maximum sizes for defensive payload caps. The auth-code payload carries the
 # access and the refresh token (S1F), plus bounded user fields.
@@ -254,6 +258,48 @@ def _failure_redirect(redirect_target: str, provider: str) -> RedirectResponse:
         url=f"{redirect_target}#auth_error={_auth_error_code(provider)}",
         status_code=303,
     )
+
+
+def _provider_error_label(error: Optional[str]) -> str:
+    """The provider's ``error`` parameter as a bounded log value.
+
+    ``missing`` when the provider sent none, the code itself when it has the
+    RFC 6749 shape, otherwise ``other``: a free-form value never reaches the log.
+    """
+    if not error:
+        return "missing"
+    return error if _PROVIDER_ERROR_RE.fullmatch(error) else "other"
+
+
+def _not_completed(
+    redis: object,
+    provider: str,
+    state: str,
+    context: "_CallbackContext",
+    provider_error: Optional[str],
+) -> RedirectResponse:
+    """The provider came back without a code: end the attempt, go back to the target.
+
+    It happens when the user cancels or denies consent (``error=access_denied``)
+    or the provider fails (``error=server_error``). The state was already
+    checked, so this is the browser that started the sign-in. The OAuth session
+    is consumed, so the state cannot be replayed with a code later. Like a
+    refusal, the browser returns to its stored target with the one generic code,
+    instead of a JSON page of the API origin.
+    """
+    OAuthSessionStore(redis).delete(state)  # type: ignore[arg-type]
+    logger.info(
+        "event=%s_login.not_completed error=%s",
+        provider,
+        _provider_error_label(provider_error),
+    )
+    _inc_oauth_metric("not_completed", provider)
+    if not context.redirect_target:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{_provider_label(provider)} sign-in was not completed.",
+        )
+    return _failure_redirect(context.redirect_target, provider)
 
 
 def _get_oauth_session(redis: object, state: str) -> dict:
@@ -553,10 +599,11 @@ def _load_callback_context(
 async def complete_callback(
     session: SessionDep,
     adapter: OAuthProviderAdapter,
-    code: str,
+    code: Optional[str],
     state: str,
     *,
     success_status: int = 307,
+    provider_error: Optional[str] = None,
 ) -> RedirectResponse:
     """Handle a provider's callback: exchange the code → store a one-time code → redirect.
 
@@ -564,6 +611,10 @@ async def complete_callback(
     10-minute TTL) is the guard. Uses get()+delete() NOT GETDEL — transient
     failures don't destroy the session. Delivers the one-time code via URL
     fragment (``#auth_code=``) to avoid server/proxy logging.
+
+    A callback without a code (the provider's ``error``, e.g. a cancelled
+    consent) passes the same state check, then ends the attempt and returns
+    the browser to its target with ``#auth_error=`` (:func:`_not_completed`).
     """
     # Fixed config URI only — never derived from the request, whose Host is
     # client-controlled (S1). The registry holds no adapter without it.
@@ -573,6 +624,10 @@ async def complete_callback(
             detail=f"{_provider_label(adapter.provider_id)} OAuth is not configured.",
         )
     redis, context = _load_callback_context(adapter.provider_id, state)
+    if not code:
+        return _not_completed(
+            redis, adapter.provider_id, state, context, provider_error
+        )
     try:
         response = await _exchange_or_raise(
             session, redis, adapter, code, context, state, success_status
@@ -590,8 +645,13 @@ async def complete_callback(
     return response
 
 
-CodeQuery = Annotated[str, Query(min_length=1, max_length=_MAX_CODE_LENGTH)]
+# A provider that refuses or is cancelled sends ``error`` (and ``state``)
+# without ``code`` (RFC 6749 §4.1.2.1), so ``code`` is optional; ``state`` is not.
+CodeQuery = Annotated[Optional[str], Query(min_length=1, max_length=_MAX_CODE_LENGTH)]
 StateQuery = Annotated[str, Query(min_length=1, max_length=_MAX_STATE_LENGTH)]
+ProviderErrorQuery = Annotated[
+    Optional[str], Query(max_length=_MAX_PROVIDER_ERROR_LENGTH)
+]
 
 
 @router.get("/{provider}/callback/")
@@ -599,12 +659,13 @@ async def oauth_callback(
     provider: str,
     registry: RegistryDep,
     session: SessionDep,
-    code: CodeQuery,
     state: StateQuery,
+    code: CodeQuery = None,
+    error: ProviderErrorQuery = None,
 ) -> RedirectResponse:
     """The provider's redirect back (``GET``, the default response mode)."""
     adapter = require_adapter(registry, provider)
-    return await complete_callback(session, adapter, code, state)
+    return await complete_callback(session, adapter, code, state, provider_error=error)
 
 
 @router.post("/{provider}/callback/")
@@ -612,8 +673,11 @@ async def oauth_callback_form_post(
     provider: str,
     registry: RegistryDep,
     session: SessionDep,
-    code: Annotated[str, Form(min_length=1, max_length=_MAX_CODE_LENGTH)],
     state: Annotated[str, Form(min_length=1, max_length=_MAX_STATE_LENGTH)],
+    code: Annotated[
+        Optional[str], Form(min_length=1, max_length=_MAX_CODE_LENGTH)
+    ] = None,
+    error: Annotated[Optional[str], Form(max_length=_MAX_PROVIDER_ERROR_LENGTH)] = None,
 ) -> RedirectResponse:
     """The provider's redirect back as a cross-site form ``POST`` (``form_post``).
 
@@ -622,7 +686,9 @@ async def oauth_callback_form_post(
     the browser follows it with a ``GET``. Other form fields are ignored.
     """
     adapter = require_adapter(registry, provider)
-    return await complete_callback(session, adapter, code, state, success_status=303)
+    return await complete_callback(
+        session, adapter, code, state, success_status=303, provider_error=error
+    )
 
 
 # ── one-time code exchange ───────────────────────────────────────────────────
