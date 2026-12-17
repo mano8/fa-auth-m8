@@ -970,6 +970,14 @@ and to the `oauth_attempts_total{provider="<id>", result="refused_<reason>"}` co
 always an enabled provider id. The reasons are `email_missing`, `email_unverified`, `subject_missing`, `email_in_use`, `subject_mismatch`, `inactive`, `blocked`,
 `provisioning_conflict` and `account_changed`. The log never contains the email, the provider subject, or a token.
 
+A callback **without a code** (the provider's `error`, e.g. `access_denied` when the user cancels or
+denies consent, or `server_error`) passes the same `state` check (unknown, expired or cross-provider
+state: `400`), consumes the OAuth session so that `state` cannot be redeemed later, and answers the
+same `303` to `<redirect_target>#auth_error=<code>`. It logs one `INFO` line
+(`event=<provider>_login.not_completed error=<code>`, where `<code>` is the provider's error only
+when it has the RFC 6749 shape `[a-z][a-z0-9_]{0,63}`, else `other`, or `missing`) and counts
+`oauth_attempts_total{result="not_completed"}`. Before `2.5.2` it answered a `422` JSON page.
+
 An OAuth account (any provider) cannot change its email through `PATCH /profile/update/me/` (`403`); see
 [Email change](#email-change).
 
@@ -2027,7 +2035,7 @@ Enabled with `METRICS_ENABLED=true`. The metric prefix is derived from `API_PREF
 | auth | `{prefix}auth_token_refresh_total` | Counter | result: success \| invalid \| revoked \| rate_limited |
 | auth | `{prefix}auth_logout_total` | Counter | — |
 | auth | `{prefix}auth_token_validation_failures_total` | Counter | reason: invalid \| revoked \| inactive |
-| auth | `{prefix}auth_oauth_attempts_total` | Counter | provider (an enabled provider id), result: success \| failed \| `refused_<reason>` |
+| auth | `{prefix}auth_oauth_attempts_total` | Counter | provider (an enabled provider id), result: success \| failed \| not_completed \| `refused_<reason>` |
 | auth | `{prefix}auth_revocation_failure_total` | Counter | operation: access_blacklist \| refresh_allowlist \| db_session |
 | auth | `{prefix}auth_degraded_decision_total` | Counter | control: rate_limit \| refresh_validation \| session_write \| access_revocation; mode: fail_open \| fail_closed; reason: redis_unavailable \| revocation_failed |
 | auth | `{prefix}auth_redis_circuit_breaker_open` | Gauge | 1 = Redis unavailable (circuit open), 0 = Redis healthy (circuit closed) |

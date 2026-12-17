@@ -28,6 +28,7 @@ from auth_user_service.db_models.sessions import ClientSession
 from auth_user_service.db_models.users import User
 from auth_user_service.routes.oauth import (
     _CallbackContext,
+    _provider_error_label,
     _refusal_detail,
     complete_callback,
 )
@@ -320,6 +321,152 @@ def test_a_refused_sign_in_returns_the_neutral_code(client, fake, sample_user) -
     )
     assert response.status_code == 303
     assert response.headers["location"] == f"{_TARGET}#auth_error=oauth_signin_failed"
+
+
+# ── a callback without a code: cancelled consent, provider error (D-X13-3) ──
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"error": "access_denied"},
+        {"error": "server_error", "error_description": "Try later"},
+        {},  # neither code nor error
+    ],
+)
+def test_a_callback_without_a_code_returns_to_the_target(
+    client, fake, redis, extra: dict
+) -> None:
+    """Google's ``?error=access_denied&state=…`` was a ``422`` JSON page (zepy)."""
+    state = _state_of(_login_url(client))
+    response = client.get(
+        f"{_PREFIX}/oauth/testprov/callback/",
+        params={"state": state, **extra},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{_TARGET}#auth_error=oauth_signin_failed"
+    assert "set-cookie" not in response.headers
+    assert fake.exchanged == []
+    assert redis.data == {}  # the OAuth session is consumed
+
+
+def test_a_cancelled_state_cannot_be_redeemed_later(client, fake) -> None:
+    state = _state_of(_login_url(client))
+    url = f"{_PREFIX}/oauth/testprov/callback/"
+    cancelled = client.get(
+        url, params={"error": "access_denied", "state": state}, follow_redirects=False
+    )
+    assert cancelled.status_code == 303
+    replay = client.get(
+        url, params={"code": "idp-code", "state": state}, follow_redirects=False
+    )
+    assert replay.status_code == 400
+    assert fake.exchanged == []
+
+
+def test_google_cancelled_consent_returns_to_the_target(client) -> None:
+    """The deprecated ``/google-auth/oauth-callback/`` alias, as zepy registers it."""
+    state = _state_of(_login_url(client, "google"))
+    response = client.get(
+        f"{_PREFIX}/google-auth/oauth-callback/",
+        params={"error": "access_denied", "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{_TARGET}#auth_error=google_signin_failed"
+
+
+def test_a_form_post_error_returns_to_the_target(client, fake) -> None:
+    state = _state_of(_login_url(client))
+    response = client.post(
+        f"{_PREFIX}/oauth/testprov/callback/",
+        data={"error": "user_cancelled_authorize", "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{_TARGET}#auth_error=oauth_signin_failed"
+    assert fake.exchanged == []
+
+
+@pytest.mark.parametrize("state", ["unknown-state", None])
+def test_a_provider_error_still_needs_a_known_state(client, state) -> None:
+    """The state check comes first: no redirect for a state this issuer never stored."""
+    params = {"error": "access_denied"}
+    if state is not None:
+        params["state"] = state
+    response = client.get(
+        f"{_PREFIX}/oauth/testprov/callback/", params=params, follow_redirects=False
+    )
+    assert response.status_code == (400 if state else 422)
+    assert "location" not in response.headers
+
+
+def test_a_provider_error_never_crosses_providers(client) -> None:
+    state = _state_of(_login_url(client, "google"))
+    response = client.get(
+        f"{_PREFIX}/oauth/testprov/callback/",
+        params={"error": "access_denied", "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+
+
+def test_the_provider_error_is_bounded(client) -> None:
+    state = _state_of(_login_url(client))
+    response = client.get(
+        f"{_PREFIX}/oauth/testprov/callback/",
+        params={"error": "e" * 300, "state": state},
+    )
+    assert response.status_code == 422
+
+
+def test_only_a_code_shaped_provider_error_is_logged(client, caplog) -> None:
+    state = _state_of(_login_url(client))
+    with caplog.at_level("INFO", logger="auth_user_service.routes.oauth"):
+        client.get(
+            f"{_PREFIX}/oauth/testprov/callback/",
+            params={"error": "<script>x</script> me@example.com", "state": state},
+            follow_redirects=False,
+        )
+    lines = [
+        r.getMessage() for r in caplog.records if "not_completed" in r.getMessage()
+    ]
+    assert lines == ["event=testprov_login.not_completed error=other"]
+
+
+@pytest.mark.parametrize(
+    "error,label",
+    [
+        (None, "missing"),
+        ("", "missing"),
+        ("access_denied", "access_denied"),
+        ("Access_Denied", "other"),
+        ("a" * 65, "other"),
+    ],
+)
+def test_provider_error_label(error, label) -> None:
+    assert _provider_error_label(error) == label
+
+
+@pytest.mark.anyio
+async def test_a_provider_error_without_a_target_is_a_generic_400() -> None:
+    """A stored session that names no target cannot redirect: generic JSON ``400``."""
+    context = _CallbackContext(
+        code_verifier="v", redirect_target="", code_challenge="c"
+    )
+    with (
+        patch(
+            "auth_user_service.routes.oauth._load_callback_context",
+            return_value=(MemoryRedis(), context),
+        ),
+        pytest.raises(HTTPException) as exc,
+    ):
+        await complete_callback(  # type: ignore[arg-type]
+            MagicMock(), FakeAdapter(), None, "s", provider_error="access_denied"
+        )
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Testprov sign-in was not completed."
 
 
 @pytest.mark.anyio
