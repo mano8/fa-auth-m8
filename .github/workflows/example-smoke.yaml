@@ -59,6 +59,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Record Docker Engine and Compose versions
+        # The stacks rely on Compose behaviors (profiles, `!reset`/`!override`,
+        # `depends_on.required`) that the runner image's Compose provides.
+        # Logging the versions makes each run's toolchain readable afterwards.
+        run: |
+          docker version --format 'Docker Engine {{.Server.Version}} (client {{.Client.Version}})'
+          docker compose version
+
       - name: Bootstrap env files, keys, and certs
         working-directory: examples/docker_compose/${{ matrix.example }}
         run: bash init.sh
