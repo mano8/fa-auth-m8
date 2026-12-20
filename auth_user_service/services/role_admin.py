@@ -316,6 +316,107 @@ def _enforce_last_superuser_invariant(
         raise LastSuperuserError("last_superuser_required")
 
 
+@dataclass(frozen=True)
+class _LockedUpdate:
+    """The rows and intent an admin update decides on, read under the lock."""
+
+    policy: Optional[SecurityPolicy]
+    actor_row: User
+    intent: _UpdateIntent
+
+
+@dataclass(frozen=True)
+class _AppliedUpdate:
+    """Which identity and authorization transitions an applied update made."""
+
+    email_changed: bool
+    password_changed: bool
+    authorization_changed: bool
+
+
+def _lock_update(
+    session: Session, actor: TokenEvidence, db_user: User, user_in: UserUpdate
+) -> _LockedUpdate:
+    """Lock the rows of an admin update and run every guard on them.
+
+    Locks the policy row (when the update can change the superuser set), then
+    the actor's and the target's rows, and re-decides the actor (S1D). Raises
+    before anything is written when a guard refuses the update.
+    """
+    # Classified on the route's unlocked row only to decide whether the
+    # policy lock is needed; every decision below re-reads the locked rows.
+    needs_policy = _resolve_update_intent(db_user, user_in).affects_set
+    target_id = db_user.id
+    # The transaction starts at the lock (N78): an update that revokes API keys
+    # must not read them through the snapshot the route's own lookups fixed.
+    locked = lock_fresh_actor(
+        session,
+        actor,
+        target_ids=[target_id],
+        with_policy=needs_policy,
+        from_new_snapshot=True,
+    )
+    require_locked_superuser(locked.actor)
+    if locked.target(target_id) is None:
+        raise TargetUserNotFound("user_not_found")
+    actor_row = locked.actor
+    intent = _resolve_update_intent(db_user, user_in)
+    _reject_self_promotion(actor_id=actor_row.id, db_user=db_user, intent=intent)
+    if intent.affects_set:
+        _enforce_last_superuser_invariant(session, db_user, intent)
+    # Authoritative under the row lock: compared with the locked row's email
+    # right before mutating, so a concurrent email change is seen.
+    reject_combined_credential_change(db_user, user_in)
+    return _LockedUpdate(policy=locked.policy, actor_row=actor_row, intent=intent)
+
+
+def _apply_update(
+    db_user: User, user_in: UserUpdate, intent: _UpdateIntent
+) -> _AppliedUpdate:
+    """Apply the password, the profile fields and the activation to *db_user*."""
+    previous_email = db_user.email
+    password_changed = user_in.password is not None
+    if user_in.password is not None:
+        # The stored provider decides, never the client-supplied ``provider``.
+        apply_new_password(db_user, user_in.password)
+    outcome = UserController.apply_user_update(db_user=db_user, user_in=user_in)
+    if intent.active_requested:
+        db_user.is_active = intent.intended_active
+    # An applied email change is an identity change (S1A, N17): the new
+    # address is unverified and every session issued for the old one is revoked.
+    email_changed = db_user.email != previous_email
+    if email_changed:
+        db_user.email_verified = False
+    return _AppliedUpdate(
+        email_changed=email_changed,
+        password_changed=password_changed,
+        authorization_changed=(
+            outcome.role_changed
+            or intent.activation_changed
+            or email_changed
+            or password_changed
+        ),
+    )
+
+
+def _record_user_action(
+    session: Session, actor_row: User, db_user: User, action: AuditAction
+) -> None:
+    """Record one privileged-action audit row for *db_user* (Phase 7).
+
+    The actor's role is the locked row's, and the user is its own owner.
+    """
+    record_privileged_action(
+        session,
+        actor_user_id=actor_row.id,
+        actor_role=actor_row.role,
+        action=action,
+        table_name=User.__tablename__,
+        row_pk=db_user.id,
+        target_owner_id=db_user.id,
+    )
+
+
 def change_user_authorization(
     *,
     session: Session,
@@ -355,87 +456,37 @@ def change_user_authorization(
     transaction** for the mutated (non-owned) user record, so the mutation can
     never commit without its forensic record (Phase 7).
     """
-    # Classified on the route's unlocked row only to decide whether the
-    # policy lock is needed; every decision below re-reads the locked rows.
-    needs_policy = _resolve_update_intent(db_user, user_in).affects_set
-    target_id = db_user.id
-    # The transaction starts at the lock (N78): an update that revokes API keys
-    # must not read them through the snapshot the route's own lookups fixed.
-    locked = lock_fresh_actor(
-        session,
-        actor,
-        target_ids=[target_id],
-        with_policy=needs_policy,
-        from_new_snapshot=True,
-    )
-    require_locked_superuser(locked.actor)
-    if locked.target(target_id) is None:
-        raise TargetUserNotFound("user_not_found")
-    policy = locked.policy
-    actor_row = locked.actor
-    intent = _resolve_update_intent(db_user, user_in)
-    _reject_self_promotion(actor_id=actor_row.id, db_user=db_user, intent=intent)
-    if intent.affects_set:
-        _enforce_last_superuser_invariant(session, db_user, intent)
-    # Authoritative under the row lock: compared with the locked row's email
-    # right before mutating, so a concurrent email change is seen.
-    reject_combined_credential_change(db_user, user_in)
-
-    previous_email = db_user.email
-    password_changed = user_in.password is not None
-    if user_in.password is not None:
-        # The stored provider decides, never the client-supplied ``provider``.
-        apply_new_password(db_user, user_in.password)
-    outcome = UserController.apply_user_update(db_user=db_user, user_in=user_in)
-    if intent.active_requested:
-        db_user.is_active = intent.intended_active
-    # An applied email change is an identity change (S1A, N17): the new
-    # address is unverified and every session issued for the old one is revoked.
-    email_changed = db_user.email != previous_email
-    if email_changed:
-        db_user.email_verified = False
-
-    authorization_changed = (
-        outcome.role_changed
-        or intent.activation_changed
-        or email_changed
-        or password_changed
-    )
+    locked = _lock_update(session, actor, db_user, user_in)
+    intent = locked.intent
+    applied = _apply_update(db_user, user_in, intent)
 
     enqueued: list[RevocationOutbox] = []
-    if authorization_changed:
+    if applied.authorization_changed:
         # A deactivation is itself a transition, so this one call covers it.
         enqueued = revoke_and_enqueue_authorization_change(
             session,
             db_user,
-            revoke_api_keys=(email_changed or password_changed or intent.deactivated),
+            revoke_api_keys=(
+                applied.email_changed or applied.password_changed or intent.deactivated
+            ),
         ).effects
 
     session.add(db_user)
-    if policy is not None and authorization_changed:
-        _bump_policy_revision(policy)
-    # One durable edit audit row, atomic with the mutation (Phase 7). The
-    # actor's role is the locked row's, and the user is its own owner.
-    record_privileged_action(
-        session,
-        actor_user_id=actor_row.id,
-        actor_role=actor_row.role,
-        action=AuditAction.EDIT,
-        table_name=User.__tablename__,
-        row_pk=db_user.id,
-        target_owner_id=db_user.id,
-    )
+    if locked.policy is not None and applied.authorization_changed:
+        _bump_policy_revision(locked.policy)
+    # One durable edit audit row, atomic with the mutation (Phase 7).
+    _record_user_action(session, locked.actor_row, db_user, AuditAction.EDIT)
     session.commit()
     session.refresh(db_user)
 
-    if authorization_changed:
+    if applied.authorization_changed:
         record_enqueued_metrics(enqueued)
-    if password_changed:
+    if applied.password_changed:
         log_password_changed(db_user, actor_id=actor.user_id)
     return AuthorizationChangeResult(
         user=db_user,
         auth_generation=db_user.auth_generation,
-        revocation_enqueued=authorization_changed,
+        revocation_enqueued=applied.authorization_changed,
     )
 
 
@@ -471,6 +522,31 @@ def create_user_as_superuser(
     session.commit()
     session.refresh(user)
     return user
+
+
+def _authorize_deletion(actor_row: User, *, self_service: bool) -> None:
+    """Decide a deletion on the locked actor row (S1D).
+
+    A self-service deletion is refused for a superuser; an admin deletion
+    needs an active canonical superuser.
+    """
+    if self_service:
+        if has_superuser_privileges(actor_row.role, actor_row.is_superuser):
+            raise SuperuserSelfDeletion("superuser_self_deletion")
+    else:
+        require_locked_superuser(actor_row)
+
+
+def _block_deleted_identity(session: Session, db_user: User) -> None:
+    """Block the OAuth identity of an account an admin deletes with a ban (C4)."""
+    if db_user.provider != AuthProviderType.PASSWORD and db_user.oauth_user_id:
+        # Every OAuth identity is blocked the same way, Google's included (C4).
+        IdentityBlockController.block(
+            session,
+            provider=db_user.provider,
+            subject=db_user.oauth_user_id,
+            user_id=db_user.id,
+        )
 
 
 def delete_user_account(
@@ -513,11 +589,7 @@ def delete_user_account(
         raise TargetUserNotFound("user_not_found")
     locked = lock_fresh_actor(session, actor, target_ids=[target_id], with_policy=True)
     actor_row = locked.actor
-    if self_service:
-        if has_superuser_privileges(actor_row.role, actor_row.is_superuser):
-            raise SuperuserSelfDeletion("superuser_self_deletion")
-    else:
-        require_locked_superuser(actor_row)
+    _authorize_deletion(actor_row, self_service=self_service)
     db_user = locked.target(target_id)
     if db_user is None:
         raise TargetUserNotFound("user_not_found")
@@ -529,15 +601,7 @@ def delete_user_account(
 
     # Capture the target identifiers before the row is removed, then record the
     # audit row in the same transaction as the delete (Phase 7).
-    record_privileged_action(
-        session,
-        actor_user_id=actor_row.id,
-        actor_role=actor_row.role,
-        action=AuditAction.DELETE,
-        table_name=User.__tablename__,
-        row_pk=db_user.id,
-        target_owner_id=db_user.id,
-    )
+    _record_user_action(session, actor_row, db_user, AuditAction.DELETE)
     tombstone = GenerationController.write_deletion_tombstone(
         session=session, user=db_user
     )
@@ -548,18 +612,8 @@ def delete_user_account(
         auth_generation=tombstone.terminal_generation,
         targets=targets,
     )
-    if (
-        block_oauth_identity
-        and db_user.provider != AuthProviderType.PASSWORD
-        and db_user.oauth_user_id
-    ):
-        # Every OAuth identity is blocked the same way, Google's included (C4).
-        IdentityBlockController.block(
-            session,
-            provider=db_user.provider,
-            subject=db_user.oauth_user_id,
-            user_id=db_user.id,
-        )
+    if block_oauth_identity:
+        _block_deleted_identity(session, db_user)
     session.delete(db_user)
     _bump_policy_revision(policy)
     session.commit()

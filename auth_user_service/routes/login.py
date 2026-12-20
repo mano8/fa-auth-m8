@@ -43,6 +43,7 @@ from auth_user_service.core.session_claims import (
     read_session_claims,
 )
 from auth_user_service.db_models.users import UserPublic
+from auth_user_service.services.actor_lock import LockedOwner
 from auth_user_service.services.auth import AuthController, VerifiedPassword
 from auth_user_service.services.client_sessions import SessionController
 from auth_user_service.services.logout import (
@@ -194,27 +195,28 @@ def _refuse_login(reason: str, ip: str, _m: Any) -> NoReturn:
     )
 
 
-@router.post("/access-token", response_model=Token)
-def login_access_token(
-    request: Request,
-    response: Response,
-    session: SessionDep,
-    redis: RedisDep,
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-) -> Token:
-    """Authenticate via email/password and issue JWT tokens."""
-    email = form_data.username
-    ip = resolve_client_ip(request)
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    """Send the refresh token as the strict, HTTP-only ``refresh_token`` cookie."""
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=_SECURE_COOKIE,
+        samesite="strict",
+        max_age=settings.REFRESH_TOKEN_COOKIE_EXPIRE_SECONDS,
+    )
 
-    if "\x00" in email or "\x00" in form_data.password:
-        raise HTTPException(status_code=422, detail="Invalid characters in credentials")
 
-    _m = _get_metrics()
-    _enforce_login_rate_limit(redis, email, ip, _m)
+def _verified_login_owner(
+    session: SessionDep, form_data: OAuth2PasswordRequestForm, ip: str, _m: Any
+) -> LockedOwner:
+    """Check the password, then lock the owner it was verified for.
 
+    Every refusal is the one ``400`` answer of :func:`_refuse_login`.
+    """
     user = AuthController.authenticate(
         session=session,
-        email=email,
+        email=form_data.username,
         password=form_data.password,
     )
     if not user or not user.is_active:
@@ -228,8 +230,18 @@ def login_access_token(
     owner = AuthController.lock_verified_login(session, VerifiedPassword.of(user))
     if owner is None:
         _refuse_login("wrong_credentials", ip, _m)
-    locked_user = owner.user
+    return owner
 
+
+def _open_login_session(
+    session: SessionDep, redis: Optional[Redis], owner: LockedOwner
+) -> tuple[str, str, uuid.UUID]:
+    """Sign the login's tokens and record its session.
+
+    Returns the access token, the refresh token and the user id, read before
+    a stateless login ends the transaction.
+    """
+    locked_user = owner.user
     # Each login starts a new session family (S1D); stateless keeps none.
     family = None if settings.is_stateless else new_session_family()
     access_token, refresh_token, jti = AuthController.create_auth_tokens(
@@ -250,7 +262,13 @@ def login_access_token(
         )
         if redis is not None:
             RedisRefreshStore(redis).register(jti, _REFRESH_TTL_SECONDS)
+    return access_token, refresh_token, user_id
 
+
+def _record_login_success(
+    redis: Optional[Redis], email: str, user_id: uuid.UUID, ip: str, _m: Any
+) -> None:
+    """Reset the login limiter, then count and log the successful login."""
     if redis is not None:
         LoginRateLimiter(redis).reset(email)
 
@@ -261,14 +279,30 @@ def login_access_token(
         "event=login.success user_id=%s ip=%s ts=%s", str(user_id), ip, _now_iso()
     )
 
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=_SECURE_COOKIE,
-        samesite="strict",
-        max_age=settings.REFRESH_TOKEN_COOKIE_EXPIRE_SECONDS,
-    )
+
+@router.post("/access-token", response_model=Token)
+def login_access_token(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    redis: RedisDep,
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+) -> Token:
+    """Authenticate via email/password and issue JWT tokens."""
+    email = form_data.username
+    ip = resolve_client_ip(request)
+
+    if "\x00" in email or "\x00" in form_data.password:
+        raise HTTPException(status_code=422, detail="Invalid characters in credentials")
+
+    _m = _get_metrics()
+    _enforce_login_rate_limit(redis, email, ip, _m)
+
+    owner = _verified_login_owner(session, form_data, ip, _m)
+    access_token, refresh_token, user_id = _open_login_session(session, redis, owner)
+    _record_login_success(redis, email, user_id, ip, _m)
+
+    _set_refresh_cookie(response, refresh_token)
     return Token(access_token=access_token)
 
 
@@ -342,6 +376,97 @@ def _presented_refresh(refresh_token: Optional[str]) -> Optional[PresentedCreden
     )
 
 
+def _count_refresh(_m: Any, result: str) -> None:
+    """Count one refresh attempt by *result*, when the metric is enabled."""
+    if _m and _m.token_refresh_total:
+        _m.token_refresh_total.labels(result=result).inc()
+
+
+def _refuse_superseded_refresh(response: Response, _m: Any) -> NoReturn:
+    """Refuse a refresh whose session was revoked or superseded (``401``)."""
+    _count_refresh(_m, "revoked")
+    response.delete_cookie(key="refresh_token")
+    raise HTTPException(status_code=401, detail="Session revoked or superseded")
+
+
+def _lock_refresh_owner(session: SessionDep, user_id: uuid.UUID) -> LockedOwner:
+    """Lock the refreshing user's row and re-read it before signing.
+
+    The refresh path must not sign against a stale identity-map object, and it
+    must observe the owner's current role/is_superuser/is_active/auth_generation
+    so a refresh racing a role/activation change cannot mint a token with stale
+    claims (3.4). create_auth_tokens then validates the canonical claim pair.
+    The owner's row lock also orders this refresh with login, the Google
+    callback, logout, and every revocation (S1F, N98): it is held until the
+    rotated row commits, so a newer login is either seen by the lineage check
+    or overwrites this rotation, never the reverse.
+    """
+    owner = AuthController.lock_owner_for_signing(session=session, user_id=user_id)
+    if owner is None or owner.user.is_active is not True:
+        raise HTTPException(status_code=401, detail="Invalid user or inactive user")
+    return owner
+
+
+def _require_current_refresh(
+    session: SessionDep,
+    owner: LockedOwner,
+    claims: SessionClaims,
+    old_jti: str,
+    response: Response,
+    _m: Any,
+) -> None:
+    """Refuse a refresh token a newer generation or session lineage superseded."""
+    user = owner.user
+    # Generation binding, every mode (S1D, N70): a refresh token minted before
+    # a password change, reset, remediation, or role change carries an older
+    # ``gen`` and cannot be chained past it. stateless also refuses a token
+    # without ``gen`` (one re-login after the upgrade).
+    if not AuthController.refresh_generation_is_current(
+        user=user, token_generation=claims.gen
+    ):
+        _refuse_superseded_refresh(response, _m)
+
+    # Generation revalidation under the row lock: a refresh racing a revocation
+    # must not preserve the superseded session lineage. This is DB-authoritative
+    # (independent of the Redis allowlist) and applies only when sessions are
+    # tracked; a stale/absent generation is treated as revoked (3.4, 3.5.1).
+    if not settings.is_stateless and not AuthController.refresh_lineage_is_current(
+        session=session, user=user, session_jti=old_jti
+    ):
+        _refuse_superseded_refresh(response, _m)
+
+
+def _deny_refresh_reuse(
+    session: SessionDep,
+    redis: Redis,
+    user_id: uuid.UUID,
+    old_jti: str,
+    ip: str,
+    response: Response,
+    _m: Any,
+) -> NoReturn:
+    """Revoke every session of a user whose consumed refresh JTI came back."""
+    _count_refresh(_m, "revoked")
+    if _m and _m.session_integrity_denial_total:
+        _m.session_integrity_denial_total.labels(trigger="reuse_detected").inc()
+    logger.critical(
+        "event=session.integrity_denial trigger=reuse_detected "
+        "user_id=%s old_jti=%s attacker_ip=%s ts=%s",
+        str(user_id),
+        old_jti,
+        ip,
+        _now_iso(),
+    )
+    # Reuse confirmed — invalidate every session for this user so the
+    # attacker's already-rotated tokens also stop working.
+    SessionController.revoke_all_user_sessions(session, str(user_id), redis)
+    response.delete_cookie(key="refresh_token")
+    raise HTTPException(
+        status_code=401,
+        detail="Token reuse detected. All sessions revoked. Please log in again.",
+    )
+
+
 @router.post("/refresh-token/", response_model=Token)
 def login_refresh_token(
     request: Request,
@@ -367,82 +492,24 @@ def login_refresh_token(
     if not settings.is_stateless:
         _check_refresh_allowlist(redis, old_jti, response, _m)
 
-    # Re-read the persisted user fresh under a row lock before signing: the
-    # refresh path must not sign against a stale identity-map object, and it must
-    # observe the owner's current role/is_superuser/is_active/auth_generation so a
-    # refresh racing a role/activation change cannot mint a token with stale
-    # claims (3.4). create_auth_tokens then validates the canonical claim pair.
-    # The owner's row lock also orders this refresh with login, the Google
-    # callback, logout, and every revocation (S1F, N98): it is held until the
-    # rotated row commits, so a newer login is either seen by the lineage check
-    # below or overwrites this rotation, never the reverse.
-    owner = AuthController.lock_owner_for_signing(session=session, user_id=user_id)
-    if owner is None or owner.user.is_active is not True:
-        raise HTTPException(status_code=401, detail="Invalid user or inactive user")
-    user = owner.user
-
-    # Generation binding, every mode (S1D, N70): a refresh token minted before
-    # a password change, reset, remediation, or role change carries an older
-    # ``gen`` and cannot be chained past it. stateless also refuses a token
-    # without ``gen`` (one re-login after the upgrade).
+    owner = _lock_refresh_owner(session, user_id)
     claims = _refresh_claims(refresh_token)
-    if not AuthController.refresh_generation_is_current(
-        user=user, token_generation=claims.gen
-    ):
-        if _m and _m.token_refresh_total:
-            _m.token_refresh_total.labels(result="revoked").inc()
-        response.delete_cookie(key="refresh_token")
-        raise HTTPException(status_code=401, detail="Session revoked or superseded")
-
-    # Generation revalidation under the row lock: a refresh racing a revocation
-    # must not preserve the superseded session lineage. This is DB-authoritative
-    # (independent of the Redis allowlist) and applies only when sessions are
-    # tracked; a stale/absent generation is treated as revoked (3.4, 3.5.1).
-    if not settings.is_stateless and not AuthController.refresh_lineage_is_current(
-        session=session, user=user, session_jti=old_jti
-    ):
-        if _m and _m.token_refresh_total:
-            _m.token_refresh_total.labels(result="revoked").inc()
-        response.delete_cookie(key="refresh_token")
-        raise HTTPException(status_code=401, detail="Session revoked or superseded")
+    _require_current_refresh(session, owner, claims, old_jti, response, _m)
 
     # Rotation keeps the session family; a pre-upgrade token without one
     # starts a family here. stateless keeps none.
     family = None if settings.is_stateless else (claims.sid or new_session_family())
     access_token, new_refresh_token, new_jti = AuthController.create_auth_tokens(
-        user=user, session_family=family
+        user=owner.user, session_family=family
     )
 
     if not settings.is_stateless:
         # Rotate first: if the Lua script finds old_jti already gone, a concurrent
         # request won the race or this is a reuse attack — reject before any DB write.
-        if redis is not None:
-            rotated = RedisRefreshStore(redis).rotate(
-                old_jti, new_jti, _REFRESH_TTL_SECONDS
-            )
-            if not rotated:
-                if _m and _m.token_refresh_total:
-                    _m.token_refresh_total.labels(result="revoked").inc()
-                if _m and _m.session_integrity_denial_total:
-                    _m.session_integrity_denial_total.labels(
-                        trigger="reuse_detected"
-                    ).inc()
-                logger.critical(
-                    "event=session.integrity_denial trigger=reuse_detected "
-                    "user_id=%s old_jti=%s attacker_ip=%s ts=%s",
-                    str(user_id),
-                    old_jti,
-                    ip,
-                    _now_iso(),
-                )
-                # Reuse confirmed — invalidate every session for this user so the
-                # attacker's already-rotated tokens also stop working.
-                SessionController.revoke_all_user_sessions(session, str(user_id), redis)
-                response.delete_cookie(key="refresh_token")
-                raise HTTPException(
-                    status_code=401,
-                    detail="Token reuse detected. All sessions revoked. Please log in again.",
-                )
+        if redis is not None and not RedisRefreshStore(redis).rotate(
+            old_jti, new_jti, _REFRESH_TTL_SECONDS
+        ):
+            _deny_refresh_reuse(session, redis, user_id, old_jti, ip, response, _m)
         AuthController.create_auth_session(
             session=session,
             owner=owner,
@@ -451,17 +518,8 @@ def login_refresh_token(
             session_family=family,
         )
 
-    if _m and _m.token_refresh_total:
-        _m.token_refresh_total.labels(result="success").inc()
-
-    response.set_cookie(
-        key="refresh_token",
-        value=new_refresh_token,
-        httponly=True,
-        secure=_SECURE_COOKIE,
-        samesite="strict",
-        max_age=settings.REFRESH_TOKEN_COOKIE_EXPIRE_SECONDS,
-    )
+    _count_refresh(_m, "success")
+    _set_refresh_cookie(response, new_refresh_token)
     return Token(access_token=access_token)
 
 

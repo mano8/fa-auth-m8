@@ -40,6 +40,19 @@ def _degradation_modes() -> dict[str, str]:
     }
 
 
+def _effective_mode(redis_ok: bool) -> str:
+    """Return the token mode in force, ``stateless_degraded`` without Redis."""
+    if settings.requires_redis and not redis_ok:
+        return "stateless_degraded"
+    return settings.TOKEN_MODE
+
+
+def _degraded_since() -> str | None:
+    """Return when Redis degradation began, as ISO 8601, or None."""
+    degraded_since = get_redis_degraded_since()
+    return degraded_since.isoformat() if degraded_since else None
+
+
 def _collect_health() -> dict[str, Any]:
     """Return the full health/infrastructure detail body.
 
@@ -48,24 +61,18 @@ def _collect_health() -> dict[str, Any]:
     """
     redis_ok, circuit_breaker_open = _redis_status()
     db_ok = _db_status()
-
-    effective_mode = (
-        "stateless_degraded"
-        if settings.requires_redis and not redis_ok
-        else settings.TOKEN_MODE
-    )
-    degraded_since = get_redis_degraded_since()
+    redis_features = redis_ok and settings.requires_redis
 
     return {
         "status": "ok" if (redis_ok and db_ok) else "degraded",
         "token_mode": settings.TOKEN_MODE,
-        "effective_mode": effective_mode,
+        "effective_mode": _effective_mode(redis_ok),
         "redis": "ok" if redis_ok else "unavailable",
         "circuit_breaker": "open" if circuit_breaker_open else "closed",
         "database": "ok" if db_ok else "unavailable",
-        "revocation_available": redis_ok and settings.requires_redis,
-        "rate_limiting_available": redis_ok and settings.requires_redis,
-        "degraded_since": degraded_since.isoformat() if degraded_since else None,
+        "revocation_available": redis_features,
+        "rate_limiting_available": redis_features,
+        "degraded_since": _degraded_since(),
         "degradation_modes": _degradation_modes(),
     }
 
