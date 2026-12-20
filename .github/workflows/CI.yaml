@@ -21,13 +21,28 @@ jobs:
           python-version: "3.14"
 
       - name: Install lint tools
-        run: pip install ruff==0.16.0
+        run: pip install ruff==0.16.0 lizard==1.26.1
 
       - name: Check formatting
         run: ruff format --check .
 
       - name: Lint
         run: ruff check .
+
+      - name: Complexity (lizard, Codacy limits; whitelizard.txt is the baseline)
+        run: >-
+          lizard -l python -C 10 -T nloc=50 -w
+          -x "./tests/*"
+          -x "*/tests/*"
+          -x "./dist/*"
+          -x "*/alembic/versions/*"
+          -x "./examples/docker_compose/*"
+          -x "*/.venv/*"
+          -x "*/venv/*"
+          -x "*/node_modules/*"
+          -x "./build/*"
+          -x "./.tox/*"
+          .
 
       - name: Ban direct is_superuser authorization checks
         run: python -m auth_user_service.scripts.check_no_direct_superuser_auth auth_user_service examples/fastapi_full

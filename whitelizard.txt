@@ -1,0 +1,17 @@
+# lizard baseline: functions over Codacy's Lizard limits (cyclomatic
+# complexity 10, 50 lines of code) when the complexity gate was added
+# (2026-12-19). The CI `lint` job's lizard step skips them; every other
+# function must stay within the limits. Delete a line once its function is
+# refactored under the limits. Never add one: split the function instead.
+
+./auth_user_service/main.py:_startup_checks
+./auth_user_service/routes/api_keys.py:create_api_key
+./auth_user_service/routes/health.py:_collect_health
+./auth_user_service/routes/login.py:login_access_token
+./auth_user_service/routes/login.py:login_refresh_token
+./auth_user_service/routes/sessions.py:refresh_google_session_tokens
+./auth_user_service/routes/users.py:update_current_user
+./auth_user_service/services/oauth.py:get_google_access_token
+./auth_user_service/services/role_admin.py:change_user_authorization
+./auth_user_service/services/role_admin.py:delete_user_account
+./examples/fastapi_full/controllers/dashboard.py:get_activity_count_by_model

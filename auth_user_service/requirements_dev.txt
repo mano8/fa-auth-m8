@@ -14,6 +14,8 @@ ruff==0.17.1
 bandit>=1.9.4
 pip-audit>=2.10.1
 mypy>=2.3.1
+# lizard pinned exactly: its metrics define the CI complexity gate.
+lizard==1.26.1
 
 # Async testing
 anyio>=4.14.2
