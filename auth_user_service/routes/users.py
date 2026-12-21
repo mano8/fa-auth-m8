@@ -72,6 +72,67 @@ def _raise_for_actor(ex: Exception) -> None:
         ) from ex
 
 
+_USER_NOT_FOUND_DETAIL = "The user with this id does not exist in the system"
+
+# Service refusals of an admin user update, in the order they are matched,
+# with the status and detail each answers.
+_UPDATE_REFUSALS: tuple[tuple[type[Exception], int, str], ...] = (
+    (
+        CombinedCredentialChange,
+        status.HTTP_400_BAD_REQUEST,
+        "email_password_change_combined",
+    ),
+    (
+        SelfPromotionError,
+        status.HTTP_403_FORBIDDEN,
+        "A user may not raise their own role",
+    ),
+    (LastSuperuserError, status.HTTP_409_CONFLICT, "last_superuser_required"),
+    (
+        PasswordNotAllowed,
+        status.HTTP_403_FORBIDDEN,
+        CREDENTIAL_OPERATIONS_REFUSED_DETAIL,
+    ),
+    (TargetUserNotFound, 404, _USER_NOT_FOUND_DETAIL),
+)
+
+
+def _raise_for_update(ex: Exception) -> None:
+    """Map a refusal of an admin user update to its status.
+
+    Returns without raising when *ex* is not such a refusal, so the caller
+    falls through to its generic handler.
+    """
+    for kind, status_code, detail in _UPDATE_REFUSALS:
+        if isinstance(ex, kind):
+            raise HTTPException(status_code=status_code, detail=detail) from ex
+
+
+def _load_update_target(
+    session: SessionDep, user_id: uuid.UUID, user_in: UserUpdate
+) -> User:
+    """Return the user an admin update targets, failing fast before any lock.
+
+    Answers ``404`` for an unknown user and ``409`` for an email another
+    account holds, and refuses an email change combined with a password set.
+    """
+    db_user = session.get(User, user_id)
+    if not db_user:
+        raise HTTPException(status_code=404, detail=_USER_NOT_FOUND_DETAIL)
+    # Fast fail before any lock, write, audit row, or revocation. The
+    # authoritative check runs again under the row lock in the service.
+    reject_combined_credential_change(db_user, user_in)
+    if user_in.email:
+        existing_user = UserController.get_user_by_email(
+            session=session, email=user_in.email
+        )
+        if existing_user and existing_user.id != user_id:
+            raise HTTPException(
+                status_code=409, detail="User with this email already exists"
+            )
+    return db_user
+
+
 @router.get(
     "/",
     dependencies=[Depends(get_current_active_superuser)],
@@ -222,24 +283,7 @@ def update_current_user(
     and the locked actor row — not the token's claims — authorizes it (S1D).
     """
     try:
-        db_user = session.get(User, user_id)
-        if not db_user:
-            raise HTTPException(
-                status_code=404,
-                detail="The user with this id does not exist in the system",
-            )
-        # Fast fail before any lock, write, audit row, or revocation. The
-        # authoritative check runs again under the row lock in the service.
-        reject_combined_credential_change(db_user, user_in)
-        if user_in.email:
-            existing_user = UserController.get_user_by_email(
-                session=session, email=user_in.email
-            )
-            if existing_user and existing_user.id != user_id:
-                raise HTTPException(
-                    status_code=409, detail="User with this email already exists"
-                )
-
+        db_user = _load_update_target(session, user_id, user_in)
         result = change_user_authorization(
             session=session,
             actor=current_user.evidence(),
@@ -251,32 +295,8 @@ def update_current_user(
             auth_generation=result.auth_generation,
             revocation_enqueued=result.revocation_enqueued,
         )
-    except CombinedCredentialChange as ex:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="email_password_change_combined",
-        ) from ex
-    except SelfPromotionError as ex:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A user may not raise their own role",
-        ) from ex
-    except LastSuperuserError as ex:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="last_superuser_required",
-        ) from ex
-    except PasswordNotAllowed as ex:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=CREDENTIAL_OPERATIONS_REFUSED_DETAIL,
-        ) from ex
-    except TargetUserNotFound as ex:
-        raise HTTPException(
-            status_code=404,
-            detail="The user with this id does not exist in the system",
-        ) from ex
     except Exception as ex:
+        _raise_for_update(ex)
         _raise_for_actor(ex)
         return handle_route_exception(ex=ex, session=session)
 

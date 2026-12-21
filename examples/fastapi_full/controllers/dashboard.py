@@ -3,7 +3,7 @@ Dashboard Controller
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Union
+from typing import Any, Union
 from fastapi.responses import JSONResponse
 from sqlalchemy import case, and_
 from sqlmodel import Session, select, func
@@ -74,6 +74,36 @@ class DashboardController:
         return start, end
 
     @staticmethod
+    def _in_range(column: Any, start: datetime, end: datetime) -> Any:
+        """Sum 1 for every row whose *column* falls in ``[start, end)``."""
+        return func.sum(case((and_(column >= start, column < end), 1), else_=0))
+
+    @staticmethod
+    def _activity_counts(model: Any, start: datetime, end: datetime) -> Any:
+        """Select the rows of *model* updated and added in ``[start, end)``."""
+        return select(
+            DashboardController._in_range(model.updated_at, start, end).label(
+                "updated"
+            ),
+            DashboardController._in_range(model.created_at, start, end).label("added"),
+        ).select_from(model)
+
+    @staticmethod
+    def _owned_by(
+        stmt: Any, model: Any, model_name: str, current_user: CurrentUser
+    ) -> Any:
+        """Restrict *stmt* to the rows *current_user* is, or owns."""
+        if model_name == "User":
+            return stmt.where(model.id == current_user.id)
+        return stmt.where(model.owner_id == as_stored_owner_id(current_user.id))
+
+    @staticmethod
+    def _count(row: Any, label: str) -> int:
+        """Return the *label* count of *row*, ``0`` for no row or a NULL sum."""
+        value = getattr(row, label) if row else None
+        return int(value) if value is not None else 0
+
+    @staticmethod
     def get_activity_count_by_model(
         *,
         session: Session,
@@ -104,40 +134,19 @@ class DashboardController:
             (Category, "Category"),
         ]
         result: ActivityStats = {"max": 0, "min": 0, "activity": []}
+        own_rows_only = (
+            not has_superuser_privileges(current_user.role, current_user.is_superuser)
+            or is_current is True
+        )
         for model, model_name in models:
-            stmt = select(
-                func.sum(
-                    case(
-                        (and_(model.updated_at >= start, model.updated_at < end), 1),
-                        else_=0,
-                    )
-                ).label("updated"),
-                func.sum(
-                    case(
-                        (and_(model.created_at >= start, model.created_at < end), 1),
-                        else_=0,
-                    )
-                ).label("added"),
-            ).select_from(model)
-            if (
-                not has_superuser_privileges(
-                    current_user.role, current_user.is_superuser
+            stmt = DashboardController._activity_counts(model, start, end)
+            if own_rows_only:
+                stmt = DashboardController._owned_by(
+                    stmt, model, model_name, current_user
                 )
-                or is_current is True
-            ):
-                if model_name == "User":
-                    stmt = stmt.where(model.id == current_user.id)
-                else:
-                    stmt = stmt.where(
-                        model.owner_id == as_stored_owner_id(current_user.id)
-                    )
             row = session.exec(stmt).first()
-            updated_count: int = (
-                int(row.updated) if row and row.updated is not None else 0  # type: ignore[attr-defined]
-            )
-            added_count: int = (
-                int(row.added) if row and row.added is not None else 0  # type: ignore[attr-defined]
-            )
+            updated_count = DashboardController._count(row, "updated")
+            added_count = DashboardController._count(row, "added")
             result["activity"].append(
                 {"model": model_name, "updated": updated_count, "added": added_count}
             )

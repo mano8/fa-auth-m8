@@ -128,6 +128,62 @@ def get_my_session(session: SessionDep, current_user: CurrentUser) -> Any:
         return handle_route_exception(ex=ex, session=session)
 
 
+def _locked_google_session(session: SessionDep, user_id: uuid.UUID) -> ClientSession:
+    """Lock and return the user's Google session; ``400`` when there is none.
+
+    A session writer: under the owner's row lock, like every other (S1F).
+    """
+    lock_user_rows(session, [user_id])
+    statement = (
+        select(ClientSession)
+        .where(ClientSession.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    client_session = session.exec(statement).first()
+    if client_session is None:
+        raise HTTPException(
+            status_code=400,
+            detail=("The user with this email already exists in the system."),
+        )
+    if client_session.provider != AuthProviderType.GOOGLE:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "You need google api auth Provider."
+                f"Current is {str(client_session.provider)}"
+            ),
+        )
+    return client_session
+
+
+def _store_external_tokens(
+    client_session: ClientSession, external_tokens: ClientSessionUpdateExternal
+) -> None:
+    """Encrypt the provider's tokens onto *client_session* (an absent one clears)."""
+    enc_key = settings.TOKENS_ENCRYPTION_KEY.get_secret_value()
+    old_enc_key = (
+        settings.TOKENS_ENCRYPTION_KEY_OLD.get_secret_value()
+        if settings.TOKENS_ENCRYPTION_KEY_OLD
+        else None
+    )
+    client_session.external_access_token = (
+        SecurityHelper.encrypt_token(
+            external_tokens.external_access_token, enc_key, old_enc_key
+        )
+        if external_tokens.external_access_token
+        else None
+    )
+    client_session.external_refresh_token = (
+        SecurityHelper.encrypt_token(
+            external_tokens.external_refresh_token, enc_key, old_enc_key
+        )
+        if external_tokens.external_refresh_token
+        else None
+    )
+    client_session.external_token_expires_at = external_tokens.external_token_expires_at
+
+
 @router.post(
     "/refresh-google-tokens/",
     response_model=ClientSessionPublic,
@@ -143,52 +199,8 @@ def refresh_google_session_tokens(
     Create new user.
     """
     try:
-        # A session writer: under the owner's row lock, like every other (S1F).
-        lock_user_rows(session, [current_user.id])
-        statement = (
-            select(ClientSession)
-            .where(ClientSession.user_id == current_user.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        client_session = session.exec(statement).first()
-        if client_session is None:
-            raise HTTPException(
-                status_code=400,
-                detail=("The user with this email already exists in the system."),
-            )
-        if client_session.provider != AuthProviderType.GOOGLE:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "You need google api auth Provider."
-                    f"Current is {str(client_session.provider)}"
-                ),
-            )
-
-        enc_key = settings.TOKENS_ENCRYPTION_KEY.get_secret_value()
-        old_enc_key = (
-            settings.TOKENS_ENCRYPTION_KEY_OLD.get_secret_value()
-            if settings.TOKENS_ENCRYPTION_KEY_OLD
-            else None
-        )
-        client_session.external_access_token = (
-            SecurityHelper.encrypt_token(
-                external_tokens.external_access_token, enc_key, old_enc_key
-            )
-            if external_tokens.external_access_token
-            else None
-        )
-        client_session.external_refresh_token = (
-            SecurityHelper.encrypt_token(
-                external_tokens.external_refresh_token, enc_key, old_enc_key
-            )
-            if external_tokens.external_refresh_token
-            else None
-        )
-        client_session.external_token_expires_at = (
-            external_tokens.external_token_expires_at
-        )
+        client_session = _locked_google_session(session, current_user.id)
+        _store_external_tokens(client_session, external_tokens)
         session.add(client_session)
         session.commit()
         session.refresh(client_session)

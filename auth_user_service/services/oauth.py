@@ -1,6 +1,8 @@
 """Manage add on auth."""
 
 import logging
+from typing import Any
+
 from google.oauth2 import id_token
 from google.auth.transport import requests as googleRequests
 import httpx
@@ -22,6 +24,60 @@ _EXCHANGE_FAILED_EVENT = "google_token_exchange.failed"
 _EXCHANGE_ERROR_EVENT = "google_token_exchange.error"
 
 
+_TOKEN_REQUEST_URI = "https://oauth2.googleapis.com/token"  # nosec B105 - OAuth endpoint URL, not a credential
+
+
+async def _request_google_tokens(data: dict[str, str]) -> Any:
+    """POST the authorization-code exchange and return Google's token response."""
+    async with httpx.AsyncClient() as client:
+        response = await client.post(_TOKEN_REQUEST_URI, data=data)
+        response.raise_for_status()
+        return response.json()
+
+
+def _verify_id_token(token_data: Any, client_id: str) -> Any:
+    """Verify the response's ``id_token`` for this client; ``400`` otherwise."""
+    if "id_token" not in token_data:
+        raise HTTPException(
+            status_code=400, detail="Missing id_token in token response."
+        )
+    try:
+        return id_token.verify_oauth2_token(
+            token_data["id_token"],
+            googleRequests.Request(),
+            client_id,
+            clock_skew_in_seconds=10,
+        )
+    except Exception as e:
+        logger.warning("id_token verification error", exc_info=True)
+        raise HTTPException(status_code=400, detail="Invalid id_token") from e
+
+
+def _exchange_failure(ex: Exception) -> HTTPException:
+    """Log a failed exchange and return the fixed answer for it (S1A, N20).
+
+    Only the type and upstream status are logged; the exception text can
+    carry the request, and nothing upstream reaches the client.
+    """
+    if isinstance(ex, httpx.HTTPStatusError):
+        logger.warning(
+            "event=%s error=%s upstream_status=%d",
+            _EXCHANGE_FAILED_EVENT,
+            type(ex).__name__,
+            ex.response.status_code,
+        )
+        return HTTPException(status_code=400, detail=_EXCHANGE_FAILED_DETAIL)
+    if isinstance(ex, httpx.HTTPError):
+        logger.warning(
+            "event=%s error=%s upstream_status=-",
+            _EXCHANGE_FAILED_EVENT,
+            type(ex).__name__,
+        )
+        return HTTPException(status_code=400, detail=_EXCHANGE_FAILED_DETAIL)
+    logger.error("event=%s error=%s", _EXCHANGE_ERROR_EVENT, type(ex).__name__)
+    return HTTPException(status_code=500, detail=_AUTHENTICATION_ERROR)
+
+
 class OAuthController:
     """Manage add on auth."""
 
@@ -36,36 +92,18 @@ class OAuthController:
             raise HTTPException(
                 status_code=503, detail="Google OAuth is not configured."
             )
-        token_request_uri = "https://oauth2.googleapis.com/token"  # nosec B105 - OAuth endpoint URL, not a credential
+        client_id = settings.GOOGLE_CLIENT_ID.get_secret_value()
         data = {
             "code": code,
-            "client_id": settings.GOOGLE_CLIENT_ID.get_secret_value(),
+            "client_id": client_id,
             "client_secret": settings.GOOGLE_CLIENT_SECRET.get_secret_value(),
             "redirect_uri": redirect_uri,
             "grant_type": "authorization_code",
             "code_verifier": code_verifier,
         }
         try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(token_request_uri, data=data)
-                response.raise_for_status()
-                token_data = response.json()
-
-            if "id_token" not in token_data:
-                raise HTTPException(
-                    status_code=400, detail="Missing id_token in token response."
-                )
-            try:
-                id_info = id_token.verify_oauth2_token(
-                    token_data["id_token"],
-                    googleRequests.Request(),
-                    settings.GOOGLE_CLIENT_ID.get_secret_value(),
-                    clock_skew_in_seconds=10,
-                )
-            except Exception as e:
-                logger.warning("id_token verification error", exc_info=True)
-                raise HTTPException(status_code=400, detail="Invalid id_token") from e
-
+            token_data = await _request_google_tokens(data)
+            id_info = _verify_id_token(token_data, client_id)
             return OAuthGoogleToken(
                 access_token=token_data.get("access_token"),
                 expires_in=token_data.get("expires_in"),
@@ -78,23 +116,5 @@ class OAuthController:
             )
         except HTTPException:
             raise
-        except httpx.HTTPStatusError as ex:
-            # Only the type and upstream status are logged; the exception text
-            # can carry the request, and nothing upstream reaches the client.
-            logger.warning(
-                "event=%s error=%s upstream_status=%d",
-                _EXCHANGE_FAILED_EVENT,
-                type(ex).__name__,
-                ex.response.status_code,
-            )
-            raise HTTPException(status_code=400, detail=_EXCHANGE_FAILED_DETAIL) from ex
-        except httpx.HTTPError as ex:
-            logger.warning(
-                "event=%s error=%s upstream_status=-",
-                _EXCHANGE_FAILED_EVENT,
-                type(ex).__name__,
-            )
-            raise HTTPException(status_code=400, detail=_EXCHANGE_FAILED_DETAIL) from ex
         except Exception as ex:
-            logger.error("event=%s error=%s", _EXCHANGE_ERROR_EVENT, type(ex).__name__)
-            raise HTTPException(status_code=500, detail=_AUTHENTICATION_ERROR) from ex
+            raise _exchange_failure(ex) from ex

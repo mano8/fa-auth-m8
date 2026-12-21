@@ -74,6 +74,69 @@ def verify_api_key(api_key: CurrentApiKey) -> Any:
     return ApiKeyPublic.from_key(api_key)
 
 
+def _require_key_capacity(session: SessionDep, user_id: uuid.UUID) -> None:
+    """Refuse a new key (``409``) once the user holds the maximum of live keys.
+
+    The cap bounds *live* credentials only (APIKEY-LIFECYCLE-01): an
+    expired-but-unrevoked key must not force a manual revoke before a
+    replacement can be issued. The purge, not this cap, bounds total rows.
+    """
+    now = datetime.now(timezone.utc)
+    count_stmt = select(func.count()).where(
+        ApiKey.user_id == user_id,
+        col(ApiKey.revoked).is_(False),
+        sa.or_(
+            col(ApiKey.expires_at).is_(None),
+            col(ApiKey.expires_at) >= now,
+        ),
+    )
+    active_count = session.exec(count_stmt).one()
+    if active_count >= settings.API_KEY_MAX_PER_USER:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Maximum of {settings.API_KEY_MAX_PER_USER} active API keys reached. "
+                "Revoke an existing key before creating a new one."
+            ),
+        )
+
+
+def _insert_api_key(
+    session: SessionDep,
+    user_id: uuid.UUID,
+    body: ApiKeyCreate,
+    audiences: list[str],
+) -> tuple[ApiKey, str]:
+    """Add a new key row and its audience bindings; return it and its plaintext.
+
+    Nothing is committed here: the caller commits the key row and its audience
+    bindings in one transaction.
+    """
+    plaintext, key_hash = ApiKeyService.generate_key()
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=body.ttl_hours)
+
+    api_key = ApiKey(
+        name=body.name or f"key-{uuid.uuid4().hex[:8]}",
+        key_hash=key_hash,
+        user_id=user_id,
+        expires_at=expires_at,
+        access_mode=body.access_mode,
+    )
+    session.add(api_key)
+    # Bind audiences in the same transaction as the key row so a key never
+    # exists without its intended audience set (fail-closed cutover).
+    if audiences:
+        ApiKeyService.set_key_audiences_in_tx(session, api_key, audiences)
+    return api_key, plaintext
+
+
+def _count_key_created() -> None:
+    """Count one created key in the API-key lifecycle metric, when enabled."""
+    m = _metrics.get()
+    if m and m.api_key_lifecycle_total:
+        m.api_key_lifecycle_total.labels(action="created").inc()
+
+
 @router.post(
     "/",
     response_model=ApiKeyCreated,
@@ -108,49 +171,11 @@ def create_api_key(
         # The count below must see every key committed before the lock.
         lock_fresh_actor(session, current_user.evidence(), from_new_snapshot=True)
 
-        # The cap bounds *live* credentials only (APIKEY-LIFECYCLE-01): an
-        # expired-but-unrevoked key must not force a manual revoke before a
-        # replacement can be issued. The purge, not this cap, bounds total rows.
-        now = datetime.now(timezone.utc)
-        count_stmt = select(func.count()).where(
-            ApiKey.user_id == current_user.id,
-            col(ApiKey.revoked).is_(False),
-            sa.or_(
-                col(ApiKey.expires_at).is_(None),
-                col(ApiKey.expires_at) >= now,
-            ),
-        )
-        active_count = session.exec(count_stmt).one()
-        if active_count >= settings.API_KEY_MAX_PER_USER:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"Maximum of {settings.API_KEY_MAX_PER_USER} active API keys reached. "
-                    "Revoke an existing key before creating a new one."
-                ),
-            )
-
-        plaintext, key_hash = ApiKeyService.generate_key()
-        expires_at = datetime.now(timezone.utc) + timedelta(hours=body.ttl_hours)
-
-        api_key = ApiKey(
-            name=body.name or f"key-{uuid.uuid4().hex[:8]}",
-            key_hash=key_hash,
-            user_id=current_user.id,
-            expires_at=expires_at,
-            access_mode=body.access_mode,
-        )
-        session.add(api_key)
-        # Bind audiences in the same transaction as the key row so a key never
-        # exists without its intended audience set (fail-closed cutover).
-        if audiences:
-            ApiKeyService.set_key_audiences_in_tx(session, api_key, audiences)
+        _require_key_capacity(session, current_user.id)
+        api_key, plaintext = _insert_api_key(session, current_user.id, body, audiences)
         session.commit()
         session.refresh(api_key)
-
-        m = _metrics.get()
-        if m and m.api_key_lifecycle_total:
-            m.api_key_lifecycle_total.labels(action="created").inc()
+        _count_key_created()
 
         return ApiKeyCreated(
             **api_key.model_dump(), plaintext=plaintext, audiences=audiences

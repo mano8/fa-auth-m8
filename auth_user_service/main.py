@@ -174,19 +174,8 @@ async def _outbox_drain_loop() -> None:
             _logger.exception("outbox.drain.loop_error")
 
 
-def _startup_checks() -> None:
-    """Log warnings when required infrastructure is unreachable at startup."""
-    from auth_user_service.core.db_utils import (
-        DialectMismatchError,
-        verify_selected_db_dialect,
-    )
-    from auth_user_service.core.deps import get_redis_client
-    from auth_user_service.core.engine_sync import engine
-    from sqlmodel import text
-    from auth_sdk_m8.core.config import check_config_health
-
-    check_config_health(settings, _logger)
-
+def _log_registry_warnings() -> None:
+    """Log the consumer-registry and key-binding warnings at startup."""
     # Development-only warning: production and strict mode already fail closed at
     # Settings construction (_require_consumers_in_prod_strict). This path is only
     # reached for non-production, non-strict deployments where an empty registry is
@@ -213,19 +202,28 @@ def _startup_checks() -> None:
             "STARTUP: %s", settings.access_key_id_binding_warning
         )
 
-    if settings.requires_redis:
-        redis = get_redis_client()
-        if redis is None:
-            _logger.critical(  # nosec B106
-                "STARTUP: Redis unreachable but TOKEN_MODE=%s — "
-                "rate limiting and token revocation are disabled",
-                settings.TOKEN_MODE,
-            )
-        else:
-            _logger.info(  # nosec B106
-                "STARTUP: Redis connected OK (TOKEN_MODE=%s)", settings.TOKEN_MODE
-            )
 
+def _log_redis_status() -> None:
+    """Log whether Redis is reachable when the token mode needs it."""
+    from auth_user_service.core.deps import get_redis_client
+
+    if not settings.requires_redis:
+        return
+    redis = get_redis_client()
+    if redis is None:
+        _logger.critical(  # nosec B106
+            "STARTUP: Redis unreachable but TOKEN_MODE=%s — "
+            "rate limiting and token revocation are disabled",
+            settings.TOKEN_MODE,
+        )
+    else:
+        _logger.info(  # nosec B106
+            "STARTUP: Redis connected OK (TOKEN_MODE=%s)", settings.TOKEN_MODE
+        )
+
+
+def _log_rate_limits() -> None:
+    """Log the effective login (and, when stateful, refresh) rate limits."""
     if settings.is_stateless:
         _logger.info(
             "STARTUP: rate_limits login=%d/%dmin (%.2f req/min)"
@@ -249,23 +247,49 @@ def _startup_checks() -> None:
             / float(settings.REFRESH_RATE_LIMIT_WINDOW_MINUTES),
         )
 
-    if not (settings.AUTH_SERVICE_ROLE == "consumer" and settings.is_stateless):
-        try:
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-                # Fail-closed dialect declaration check (4.6): a deployment
-                # declaring the wrong engine — including MariaDB-vs-MySQL —
-                # must never run half-configured.
-                verify_selected_db_dialect(conn, settings.SELECTED_DB)
-            _logger.info(
-                "STARTUP: Database connected OK (SELECTED_DB=%s)",
-                settings.SELECTED_DB,
-            )
-        except DialectMismatchError as ex:
-            _logger.critical("STARTUP: %s", ex)
-            raise
-        except Exception as ex:
-            _logger.critical("STARTUP: Database unreachable: %s", ex)
+
+def _check_database() -> None:
+    """Check the database connection and its declared dialect at startup.
+
+    A stateless consumer has no database and skips the check. A dialect
+    mismatch is fatal; an unreachable database is only logged.
+    """
+    from auth_user_service.core.db_utils import (
+        DialectMismatchError,
+        verify_selected_db_dialect,
+    )
+    from auth_user_service.core.engine_sync import engine
+    from sqlmodel import text
+
+    if settings.AUTH_SERVICE_ROLE == "consumer" and settings.is_stateless:
+        return
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            # Fail-closed dialect declaration check (4.6): a deployment
+            # declaring the wrong engine — including MariaDB-vs-MySQL —
+            # must never run half-configured.
+            verify_selected_db_dialect(conn, settings.SELECTED_DB)
+        _logger.info(
+            "STARTUP: Database connected OK (SELECTED_DB=%s)",
+            settings.SELECTED_DB,
+        )
+    except DialectMismatchError as ex:
+        _logger.critical("STARTUP: %s", ex)
+        raise
+    except Exception as ex:
+        _logger.critical("STARTUP: Database unreachable: %s", ex)
+
+
+def _startup_checks() -> None:
+    """Log warnings when required infrastructure is unreachable at startup."""
+    from auth_sdk_m8.core.config import check_config_health
+
+    check_config_health(settings, _logger)
+    _log_registry_warnings()
+    _log_redis_status()
+    _log_rate_limits()
+    _check_database()
 
 
 @asynccontextmanager
