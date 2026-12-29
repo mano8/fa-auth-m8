@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# CI-only helper: replace every literal 'changethis' placeholder secret value
-# in this example's bootstrapped *.env files with a freshly generated strong
-# value, so an unattended `docker compose up` can pass the issuer's
-# fail-closed secret-strength validation (auth_sdk_m8.core.config.
-# CommonSettings / auth_user_service.core.config.Settings).
+# CI-only helper: replace every 'changethis' placeholder in this example's
+# bootstrapped *.env files with a generated value of the right class, so an
+# unattended `docker compose up` passes the issuer's fail-closed settings
+# validation (auth_sdk_m8.core.config.CommonSettings /
+# auth_user_service.core.config.Settings).
 #
 # Real deployments replace 'changethis' by hand — init.sh already prints that
 # reminder. This script exists only so example-smoke.yaml can prove the
-# compose stack boots without a human in the loop; it never touches values
-# that aren't the literal placeholder (e.g. DB_USER=changethis_auth_user is a
-# compound identifier, not a validated secret, and is left untouched).
+# compose stack boots without a human in the loop. It handles every
+# placeholder form the templates use:
+#   KEY=changethis            a secret: one generated value per logical secret
+#   KEY=changethis_<suffix>   a compound identifier such as
+#                             DB_USER=changethis_auth_user: becomes ci_<suffix>
+#   "secret":"changethis"     the issuer's PRIVATE_API_CONSUMERS map
+# auth-sdk-m8 >= 3.5 refuses every value that contains 'changethis', in every
+# field (SV-D1), so a compound identifier left in place stops the stack. The
+# script ends by refusing any placeholder it could not replace.
 #
 # A placeholder is NOT the same thing as an independent secret. Several
 # 'changethis' occurrences across an example's env files are two ends of one
@@ -22,14 +28,18 @@ set -Eeuo pipefail
 # secret appears, rather than per occurrence.
 
 gen_secret() {
-    # 32+ chars, upper+lower+digit+special, no whitespace — satisfies both
-    # SECRET_KEY_REGEX and PASSWORD_REGEX (auth_sdk_m8.schemas.shared).
-    # Deliberately free of quotes, '$', '#' and whitespace so the value is
-    # safe unquoted in a dotenv, in the compose ${VAR} substitution, in the
-    # redis ACL command line, and inside the PRIVATE_API_CONSUMERS JSON.
+    # 40 chars from [A-Za-z0-9-] with an upper, a lower, a digit and '-': one
+    # value that meets both settings classes of auth-sdk-m8 >= 3.5 —
+    # secret.transport (32-4096 chars from A-Z a-z 0-9 . _ ~ -, all four
+    # kinds) and secret.password (8-1024 chars, upper, lower, digit and a
+    # symbol) — as well as the SECRET_KEY_REGEX and PASSWORD_REGEX of earlier
+    # releases. A '!' would fail secret.transport. Free of quotes, '$', '#' and
+    # whitespace, so the value is safe unquoted in a dotenv, in the compose
+    # ${VAR} substitution, in the redis ACL command line, and inside the
+    # PRIVATE_API_CONSUMERS JSON.
     local body
     body="$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 36)"
-    printf 'Xz9!%s' "$body"
+    printf 'Xz9-%s' "$body"
 }
 
 # group -> generated value, shared across every file in this example.
@@ -104,6 +114,15 @@ for f in .env auth.env api.env grafana.env; do
                 secret_for "$f" "$key"
                 line="${key}=${REPLY}${rest}"
                 ;;
+            # KEY=changethis_<suffix>: a compound identifier (a database role,
+            # a key id). The same template value names the same thing in every
+            # file — .env AUTH_DB_USER creates the role auth.env DB_USER logs
+            # in as — so a deterministic rename keeps both ends equal.
+            # ACCESS_KEY_ID is bound by init-keys.sh before this runs.
+            *=changethis_*)
+                key="${line%%=*}"
+                line="${key}=ci_${line#*=changethis_}"
+                ;;
             *'"secret":"changethis"'*)
                 # The issuer's PRIVATE_API_CONSUMERS map. Its `secret` is the
                 # far end of the consumer's PRIVATE_API_SECRET, so it resolves
@@ -118,3 +137,15 @@ for f in .env auth.env api.env grafana.env; do
     chmod 600 "$f"
     echo "==> seeded CI-only secrets in $f"
 done
+
+# Fail here, naming the file and key (never the value), rather than let a
+# placeholder form this script does not know stop a container at boot.
+left=0
+for f in .env auth.env api.env grafana.env; do
+    [ -f "$f" ] || continue
+    while IFS= read -r hit; do
+        echo "ERROR: $f:${hit%%:*}: ${hit#*:} still holds a 'changethis' placeholder" >&2
+        left=1
+    done < <(grep -n -i 'changethis' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | sed -E 's/^([0-9]+):([^=]*)=.*/\1:\2/')
+done
+exit "$left"

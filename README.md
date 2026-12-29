@@ -207,11 +207,17 @@ cp api.env.example api.env
 # Fill in all `changethis` values in .env, auth.env and api.env
 ```
 
-Generate secrets with:
+Generate each secret with:
 
 ```bash
-python -c "import secrets; print(secrets.token_urlsafe(64))"
+python3 -c "import secrets,string; a=string.ascii_letters+string.digits; print('Aa1-'+''.join(secrets.choice(a) for _ in range(44)))"
 ```
+
+`auth-sdk-m8` refuses a secret key that lacks an upper-case letter, a
+lower-case letter, a digit or one of `- _ . ~`, or that holds any other
+character. A bare `token_urlsafe` value often has no `-` or `_`; the fixed
+`Aa1-` prefix guarantees all four kinds, and the 44 random characters carry the
+strength. Each template's `# Value:` comment gives the rule for its key.
 
 ### 3. Install mkcert (optional — for browser-trusted TLS)
 
@@ -535,7 +541,7 @@ Or use `bash init.sh` in any asymmetric stack — it generates the correct key t
 | Variable | Required | Default | Description |
 | -------- | -------- | ------- | ----------- |
 | `EVENT_SIGNING_ENABLED` | no | `true` | Master switch. When `true`, `EVENT_SIGNING_KEY` is **required at startup** — the service will not boot without it. Set `false` only to disable event signing entirely (opt-out). |
-| `EVENT_SIGNING_KEY` | if enabled | — | HMAC key used to sign event-bus payloads. Must satisfy the secret-key strength policy (32+ chars, mixed-case, digit, non-alphanumeric). **Never use the dev placeholder in production.** |
+| `EVENT_SIGNING_KEY` | if enabled | — | HMAC key used to sign event-bus payloads. Must be a secret key: 32 to 4096 characters from letters, digits and `- _ . ~` only, with an upper, a lower, a digit and one of `- _ . ~`. **Never use the dev placeholder in production.** |
 | `EVENT_SIGNING_ACCEPT_UNSIGNED` | no | `false` | Transitional flag for rolling upgrades: when `true`, consumers accept signed or unsigned messages (still reject forged signatures). Flip back to `false` once every publisher signs. |
 
 > **Auth Redis is private to fa-auth-m8.** Consumer services check revocation via the HTTP private API (`POST /private/v1/jti-status`) — they never connect to the auth Redis directly. Auth-state changes are pushed to consumers over the authenticated SSE bridge below (same private API, same trust channel), so there is **no shared broadcast medium and no second Redis** to wire.
@@ -1374,8 +1380,9 @@ Each consumer gets a unique client ID and a strong secret. Generate one
 per consumer and build the JSON map:
 
 ```bash
-# Generate a strong secret per consumer (32+ bytes, URL-safe base64).
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+# Generate a strong secret per consumer (the Aa1- prefix supplies the character
+# kinds the SDK requires of a secret key; the 44 random characters its strength).
+python3 -c "import secrets,string; a=string.ascii_letters+string.digits; print('Aa1-'+''.join(secrets.choice(a) for _ in range(44)))"
 ```
 
 The consumers map is a JSON object keyed by consumer ID. Scopes are
@@ -1529,8 +1536,9 @@ grant is the security boundary of the whole §3.12 remote path.
 #### 1 — Generate the per-consumer secret and hash it at rest
 
 ```bash
-# One strong secret per consumer (never reused across consumers).
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+# One strong secret per consumer (never reused across consumers). The Aa1-
+# prefix supplies the character kinds the SDK requires of a secret key.
+python3 -c "import secrets,string; a=string.ascii_letters+string.digits; print('Aa1-'+''.join(secrets.choice(a) for _ in range(44)))"
 
 # Convert it to the portable hashed-at-rest form the issuer stores.
 python3 -c "
