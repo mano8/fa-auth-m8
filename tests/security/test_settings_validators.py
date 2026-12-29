@@ -38,23 +38,23 @@ _VALID_SETTINGS: dict = {
     # Opt into HS256 to avoid RS256's public-key-source requirement.
     # This mirrors the explicit opt-out pattern used in auth-sdk-m8/tests/conftest.py.
     "ACCESS_TOKEN_ALGORITHM": "HS256",
-    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars!!",
-    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars!",
+    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars",
+    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars",
     "DB_HOST": "localhost",
     "DB_PORT": 3306,
     "DB_DATABASE": "test_db",
     "DB_USER": "test_user",
-    "DB_PASSWORD": "TestPass1@#!",
+    "DB_PASSWORD": "TestPass1@!",
     "REDIS_HOST": "localhost",
     "REDIS_PORT": 6379,
     "REDIS_USER": "testuser",
-    "REDIS_PASSWORD": "TestRedis1@#!",
+    "REDIS_PASSWORD": "TestRedis1@!",
     "FIRST_SUPERUSER": "admin@example.com",
     "FIRST_SUPERUSER_PASSWORD": "TestAdmin1@#!",
     "PRIVATE_API_SECRET": "Aa1-test-private-api-secret-32chars!!",
     "SESSION_SECRET": "Aa1-test-session-secret-32chars-here!",
     "TOKENS_ENCRYPTION_KEY": "Aa1-test-encryption-key-32chars-here!",
-    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars!!",
+    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars",
     "TOKEN_STRICT_VALIDATION": False,
 }
 
@@ -75,16 +75,21 @@ def test_valid_settings_constructs() -> None:
 
 # ── changethis / placeholder rejection ────────────────────────────────────────
 
+#: The placeholder refusal of auth-sdk-m8 before 3.5, then from 3.5 on (SV-D1).
+_PLACEHOLDER_REFUSALS = "Insecure default|Placeholder value 'changethis'"
+
 
 @pytest.mark.parametrize(
     "field,match",
     [
-        # PASSWORD_REGEX fires first for password fields (no upper/digit/special)
-        ("FIRST_SUPERUSER_PASSWORD", "strong password|Insecure default"),
+        # PASSWORD_REGEX fires first for password fields (no upper/digit/special);
+        # auth-sdk-m8 >= 3.5 refuses the placeholder itself first, in every
+        # field, with its own message.
+        ("FIRST_SUPERUSER_PASSWORD", f"strong password|{_PLACEHOLDER_REFUSALS}"),
         # SECRET_KEY_REGEX fires first for secret-key fields (length/complexity)
-        ("PRIVATE_API_SECRET", "valid secret key|Insecure default"),
-        ("SESSION_SECRET", "valid secret key|Insecure default"),
-        ("TOKENS_ENCRYPTION_KEY", "valid secret key|Insecure default"),
+        ("PRIVATE_API_SECRET", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
+        ("SESSION_SECRET", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
+        ("TOKENS_ENCRYPTION_KEY", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
         # EVENT_SIGNING_KEY is a CommonSettings secret_key field
         ("EVENT_SIGNING_KEY", "valid secret key|Insecure default|EVENT_SIGNING_KEY"),
     ],
@@ -178,7 +183,7 @@ def test_changethis_rejected_for_tokens_encryption_key_old() -> None:
     """The rotation key must not accept the 'changethis' placeholder when set."""
     with pytest.raises(
         (ValidationError, ValueError, RuntimeError),
-        match="valid secret key|Insecure default",
+        match=f"valid secret key|{_PLACEHOLDER_REFUSALS}",
     ):
         _make(TOKENS_ENCRYPTION_KEY_OLD="changethis")
 
@@ -254,7 +259,7 @@ def test_event_signing_key_value_not_exposed_in_debug_output() -> None:
     not pop it.  The safety guarantee comes from SecretStr masking: the field's
     repr is '**********', not the raw value.
     """
-    sentinel = "Aa1-test-event-key-sentinel-32ch!"
+    sentinel = "Aa1-test-event-key-sentinel-32chars"
     s = _make(EVENT_SIGNING_KEY=sentinel)
     public = s.model_dump()
     # Raw value must not appear anywhere in the stringified output.
