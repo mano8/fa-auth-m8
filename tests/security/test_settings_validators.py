@@ -75,28 +75,26 @@ def test_valid_settings_constructs() -> None:
 
 # ── changethis / placeholder rejection ────────────────────────────────────────
 
-#: The placeholder refusal of auth-sdk-m8 before 3.5, then from 3.5 on (SV-D1).
-_PLACEHOLDER_REFUSALS = "Insecure default|Placeholder value 'changethis'"
-
 
 @pytest.mark.parametrize(
-    "field,match",
+    "field",
     [
-        # PASSWORD_REGEX fires first for password fields (no upper/digit/special);
-        # auth-sdk-m8 >= 3.5 refuses the placeholder itself first, in every
-        # field, with its own message.
-        ("FIRST_SUPERUSER_PASSWORD", f"strong password|{_PLACEHOLDER_REFUSALS}"),
-        # SECRET_KEY_REGEX fires first for secret-key fields (length/complexity)
-        ("PRIVATE_API_SECRET", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
-        ("SESSION_SECRET", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
-        ("TOKENS_ENCRYPTION_KEY", f"valid secret key|{_PLACEHOLDER_REFUSALS}"),
-        # EVENT_SIGNING_KEY is a CommonSettings secret_key field
-        ("EVENT_SIGNING_KEY", "valid secret key|Insecure default|EVENT_SIGNING_KEY"),
+        "FIRST_SUPERUSER_PASSWORD",
+        "PRIVATE_API_SECRET",
+        "SESSION_SECRET",
+        "TOKENS_ENCRYPTION_KEY",
+        "EVENT_SIGNING_KEY",
     ],
 )
-def test_changethis_rejected_for_service_secrets(field: str, match: str) -> None:
-    """Service-specific secret fields must not accept the 'changethis' placeholder."""
-    with pytest.raises((ValidationError, ValueError, RuntimeError), match=match):
+def test_changethis_rejected_for_service_secrets(field: str) -> None:
+    """Service-specific secret fields must not accept the 'changethis' placeholder.
+
+    auth-sdk-m8 refuses the placeholder itself (SV-D1) before any format rule,
+    in every field, and names the field.
+    """
+    with pytest.raises(
+        ValidationError, match=f"Placeholder value 'changethis' in {field}"
+    ):
         _make(**{field: "changethis"})
 
 
@@ -182,8 +180,8 @@ def test_weak_tokens_encryption_key_old_rejected(weak: str) -> None:
 def test_changethis_rejected_for_tokens_encryption_key_old() -> None:
     """The rotation key must not accept the 'changethis' placeholder when set."""
     with pytest.raises(
-        (ValidationError, ValueError, RuntimeError),
-        match=f"valid secret key|{_PLACEHOLDER_REFUSALS}",
+        ValidationError,
+        match="Placeholder value 'changethis' in TOKENS_ENCRYPTION_KEY_OLD",
     ):
         _make(TOKENS_ENCRYPTION_KEY_OLD="changethis")
 

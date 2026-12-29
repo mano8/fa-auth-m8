@@ -15,7 +15,6 @@ the boundaries around them.
 
 from __future__ import annotations
 
-import importlib.util
 import logging
 from pathlib import Path
 
@@ -283,32 +282,14 @@ def test_unset_access_key_id_boots(rs256_issuer, unset) -> None:
     assert settings.access_key_id_binding_warning is None
 
 
-#: auth-sdk-m8 >= 3.5 classifies every setting (SV-D2). ``ACCESS_KEY_ID`` is
-#: then an identifier, which refuses surrounding whitespace instead of trimming
-#: it, so a padded ``auth.env`` line stops the boot and names the rule.
-_SDK_CLASSIFIES_SETTINGS = (
-    importlib.util.find_spec("auth_sdk_m8.core.setting_classes") is not None
-)
-
-
 @pytest.mark.security
-@pytest.mark.skipif(
-    _SDK_CLASSIFIES_SETTINGS, reason="auth-sdk-m8 >= 3.5 refuses the padded kid"
-)
-def test_surrounding_whitespace_is_tolerated(rs256_issuer) -> None:
-    """Before auth-sdk-m8 3.5 a trailing space is trimmed and the kid bound."""
-    settings = _make(
-        **rs256_issuer["kwargs"], ACCESS_KEY_ID=f"  {rs256_issuer['kid']}  "
-    )
-    assert settings.access_key_id_binding_warning is None
-
-
-@pytest.mark.security
-@pytest.mark.skipif(
-    not _SDK_CLASSIFIES_SETTINGS, reason="auth-sdk-m8 < 3.5 trims the padded kid"
-)
 def test_surrounding_whitespace_is_refused(rs256_issuer) -> None:
-    """From auth-sdk-m8 3.5 a padded kid refuses startup, naming the rule."""
+    """A padded kid refuses startup, naming the rule.
+
+    auth-sdk-m8 classifies every setting (SV-D2): ``ACCESS_KEY_ID`` is an
+    identifier, which refuses surrounding whitespace instead of trimming it,
+    so a padded ``auth.env`` line stops the boot.
+    """
     with pytest.raises(ValidationError, match="valid key id identifier"):
         _make(**rs256_issuer["kwargs"], ACCESS_KEY_ID=f"  {rs256_issuer['kid']}  ")
 
