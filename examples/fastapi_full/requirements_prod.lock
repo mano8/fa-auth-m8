@@ -22,6 +22,7 @@ anyio==4.15.1 \
     --hash=sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101 \
     --hash=sha256:9f28306018cbd6d329e64a36d58256edff76dd996fe423bc957326e578b82a94
     # via
+    #   auth-sdk-m8
     #   fastapi-m8
     #   httpx
     #   starlette
@@ -84,9 +85,9 @@ asyncpg==0.31.0 \
     --hash=sha256:f6b56b91bb0ffc328c4e3ed113136cddd9deefdf5f79ab448598b9772831df44 \
     --hash=sha256:f890de5e1e4f7e14023619399a471ce4b71f5418cd67a51853b9910fdfa73696
     # via -r requirements_base.txt
-auth-sdk-m8[config,events,fastapi,observability,security]==3.4.1 \
-    --hash=sha256:0b01fe63660c0221a4428d2cf377951038ef716beb55d07717888ca69d7ed2f9 \
-    --hash=sha256:cd6ba357c1be4e9cc9c6e90803eb841c06f899a1d7e358580064fd8a1aec78f4
+auth-sdk-m8[config,events,fastapi,issuer,observability,security]==3.6.1 \
+    --hash=sha256:b4af65e7a265b10c45bc5cae3419180720d768e2333bdab89d48dbc4b369f7a5 \
+    --hash=sha256:e15dbe7f9c4072613f6d42397c72901f32f747c715cd7e5018f0def196ccc043
     # via fastapi-m8
 bcrypt==5.0.0 \
     --hash=sha256:046ad6db88edb3c5ece4369af997938fb1c19d6a699b9c1b27b0db432faae4c4 \
@@ -331,9 +332,9 @@ fastapi==0.141.1 \
     # via
     #   auth-sdk-m8
     #   fastapi-m8
-fastapi-m8[db,mysql,postgres]==4.8.1 \
-    --hash=sha256:5a9227b7a1b8cc08f98925ee92ef8fd27fd74c7acd9d65473c1d50ac28928407 \
-    --hash=sha256:610a467d7e8793e03e6f62b3e12fadbfaeb1c1cf36394d6a1612e5375771ad1b
+fastapi-m8[db,mysql,postgres]==4.9.0 \
+    --hash=sha256:1435741ab13c7f103e34b7b4f99e1dfea3701f2d920f78b8afcee1180afaa033 \
+    --hash=sha256:4753b12ca740e30b015b4c78aa3281cf2276e13c90562f1ee0304fdc6ea0c640
     # via -r requirements_base.txt
 google-auth==2.58.0 \
     --hash=sha256:55e30cf15e737de92c5323d78cda8a83fcd57e7ffbaf900c4600039fd60a80fd \
@@ -555,7 +556,9 @@ markupsafe==3.0.3 \
 packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
-    # via fastapi-m8
+    # via
+    #   auth-sdk-m8
+    #   fastapi-m8
 prometheus-client==0.26.0 \
     --hash=sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b \
     --hash=sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6
