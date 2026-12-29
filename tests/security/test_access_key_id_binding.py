@@ -15,6 +15,7 @@ the boundaries around them.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from pathlib import Path
 
@@ -43,23 +44,23 @@ _VALID_SETTINGS: dict = {
     "FRONTEND_HOST": "http://localhost:5173",
     "BACKEND_CORS_ORIGINS": "http://localhost",
     "ACCESS_TOKEN_ALGORITHM": "HS256",
-    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars!!",
-    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars!",
+    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars",
+    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars",
     "DB_HOST": "localhost",
     "DB_PORT": 3306,
     "DB_DATABASE": "test_db",
     "DB_USER": "test_user",
-    "DB_PASSWORD": "TestPass1@#!",
+    "DB_PASSWORD": "TestPass1@!",
     "REDIS_HOST": "localhost",
     "REDIS_PORT": 6379,
     "REDIS_USER": "testuser",
-    "REDIS_PASSWORD": "TestRedis1@#!",
+    "REDIS_PASSWORD": "TestRedis1@!",
     "FIRST_SUPERUSER": "admin@example.com",
     "FIRST_SUPERUSER_PASSWORD": "TestAdmin1@#!",
     "PRIVATE_API_SECRET": "Aa1-test-private-api-secret-32chars!!",
     "SESSION_SECRET": "Aa1-test-session-secret-32chars-here!",
     "TOKENS_ENCRYPTION_KEY": "Aa1-test-encryption-key-32chars-here!",
-    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars!!",
+    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars",
     "TOKEN_STRICT_VALIDATION": False,
 }
 
@@ -282,13 +283,34 @@ def test_unset_access_key_id_boots(rs256_issuer, unset) -> None:
     assert settings.access_key_id_binding_warning is None
 
 
+#: auth-sdk-m8 >= 3.5 classifies every setting (SV-D2). ``ACCESS_KEY_ID`` is
+#: then an identifier, which refuses surrounding whitespace instead of trimming
+#: it, so a padded ``auth.env`` line stops the boot and names the rule.
+_SDK_CLASSIFIES_SETTINGS = (
+    importlib.util.find_spec("auth_sdk_m8.core.setting_classes") is not None
+)
+
+
 @pytest.mark.security
+@pytest.mark.skipif(
+    _SDK_CLASSIFIES_SETTINGS, reason="auth-sdk-m8 >= 3.5 refuses the padded kid"
+)
 def test_surrounding_whitespace_is_tolerated(rs256_issuer) -> None:
-    """An ``auth.env`` line with a trailing space is bound, not broken."""
+    """Before auth-sdk-m8 3.5 a trailing space is trimmed and the kid bound."""
     settings = _make(
         **rs256_issuer["kwargs"], ACCESS_KEY_ID=f"  {rs256_issuer['kid']}  "
     )
     assert settings.access_key_id_binding_warning is None
+
+
+@pytest.mark.security
+@pytest.mark.skipif(
+    not _SDK_CLASSIFIES_SETTINGS, reason="auth-sdk-m8 < 3.5 trims the padded kid"
+)
+def test_surrounding_whitespace_is_refused(rs256_issuer) -> None:
+    """From auth-sdk-m8 3.5 a padded kid refuses startup, naming the rule."""
+    with pytest.raises(ValidationError, match="valid key id identifier"):
+        _make(**rs256_issuer["kwargs"], ACCESS_KEY_ID=f"  {rs256_issuer['kid']}  ")
 
 
 @pytest.mark.security

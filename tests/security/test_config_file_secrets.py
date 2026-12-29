@@ -41,23 +41,23 @@ _VALID_SETTINGS: dict = {
     "FRONTEND_HOST": "http://localhost:5173",
     "BACKEND_CORS_ORIGINS": "http://localhost",
     "ACCESS_TOKEN_ALGORITHM": "HS256",
-    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars!!",
-    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars!",
+    "ACCESS_SECRET_KEY": "Aa1-test-access-secret-key-32chars",
+    "REFRESH_SECRET_KEY": "Aa1-test-refresh-secret-key-32chars",
     "DB_HOST": "localhost",
     "DB_PORT": 3306,
     "DB_DATABASE": "test_db",
     "DB_USER": "test_user",
-    "DB_PASSWORD": "TestPass1@#!",
+    "DB_PASSWORD": "TestPass1@!",
     "REDIS_HOST": "localhost",
     "REDIS_PORT": 6379,
     "REDIS_USER": "testuser",
-    "REDIS_PASSWORD": "TestRedis1@#!",
+    "REDIS_PASSWORD": "TestRedis1@!",
     "FIRST_SUPERUSER": "admin@example.com",
     "FIRST_SUPERUSER_PASSWORD": "TestAdmin1@#!",
     "PRIVATE_API_SECRET": "Aa1-test-private-api-secret-32chars!!",
     "SESSION_SECRET": "Aa1-test-session-secret-32chars-here!",
     "TOKENS_ENCRYPTION_KEY": "Aa1-test-encryption-key-32chars-here!",
-    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars!!",
+    "EVENT_SIGNING_KEY": "Aa1-test-event-signing-key-32chars",
     "TOKEN_STRICT_VALIDATION": False,
 }
 
@@ -138,12 +138,12 @@ def test_common_settings_secret_sourced_from_file(
 ) -> None:
     """A ``CommonSettings`` secret (``DB_PASSWORD``) reads its mount."""
     secret = tmp_path / "db_password"
-    secret.write_text("DbFromFile1@#!\n", encoding="utf-8")
+    secret.write_text("DbFromFile1@!\n", encoding="utf-8")
     monkeypatch.setenv("DB_PASSWORD_FILE", str(secret))
 
     s = _make_without("DB_PASSWORD")
 
-    assert s.DB_PASSWORD.get_secret_value() == "DbFromFile1@#!"
+    assert s.DB_PASSWORD.get_secret_value() == "DbFromFile1@!"
 
 
 # ── source precedence + fail-closed behaviour ────────────────────────────────

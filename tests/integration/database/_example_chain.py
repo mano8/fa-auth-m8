@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+from tests.conftest import _TEST_ENV as _ISSUER_TEST_ENV
 from tests.integration.database._engines import REPO_ROOT, Endpoint, EngineSpec
 from tests.integration.database._schema import table_names
 
@@ -136,11 +137,24 @@ def loaded_example(spec: EngineSpec, endpoint: Endpoint) -> Iterator[ExampleAudi
     example's settings singleton is built during that window and keeps pointing
     at *endpoint* afterwards — which is why this is entered once per session,
     with the session-scoped endpoint.
+
+    The issuer's ``tests/conftest.py`` seeds the issuer's settings into the same
+    process environment. The example is a separate service, and from
+    auth-sdk-m8 3.5 its settings refuse a foreign key that sits near one of
+    theirs (the issuer's ``SESSION_SECRET`` beside ``SESSION_COOKIE_SECURE``),
+    so the issuer-only keys are hidden for the window too.
     """
     environment = {**_STATIC_ENVIRONMENT, **_database_environment(spec, endpoint)}
+    hidden = sorted(
+        name
+        for name in _ISSUER_TEST_ENV
+        if name not in environment and name in os.environ
+    )
     previous: dict[str, Optional[str]] = {
-        name: os.environ.get(name) for name in environment
+        name: os.environ.get(name) for name in [*environment, *hidden]
     }
+    for name in hidden:
+        del os.environ[name]
     os.environ.update(environment)
 
     examples_root = str(EXAMPLES_ROOT)

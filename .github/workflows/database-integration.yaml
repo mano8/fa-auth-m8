@@ -33,10 +33,13 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   # Disposable credentials for the ephemeral instance. The password satisfies
   # the SDK password-strength validator, which CommonSettings enforces when it
-  # builds SQLALCHEMY_DATABASE_URI.
-  IT_DATABASE: auth_it_db
-  IT_USER: auth_it_user
-  IT_PASSWORD: ItTestDb1!secure
+  # builds SQLALCHEMY_DATABASE_URI. They carry the suite's FA_AUTH_IT_ prefix
+  # because the suite runs with this environment: auth-sdk-m8 >= 3.5 refuses,
+  # when Settings loads, an unknown process-environment key within two edits
+  # of a setting name, so a bare IT_DATABASE reads as a typo of DB_DATABASE.
+  FA_AUTH_IT_DATABASE: auth_it_db
+  FA_AUTH_IT_USER: auth_it_user
+  FA_AUTH_IT_PASSWORD: ItTestDb1!secure
 
 jobs:
   scope:
@@ -174,9 +177,6 @@ jobs:
           FA_AUTH_IT_MODE: external
           FA_AUTH_IT_HOST: 127.0.0.1
           FA_AUTH_IT_PORT: ${{ matrix.port }}
-          FA_AUTH_IT_DATABASE: ${{ env.IT_DATABASE }}
-          FA_AUTH_IT_USER: ${{ env.IT_USER }}
-          FA_AUTH_IT_PASSWORD: ${{ env.IT_PASSWORD }}
           FA_AUTH_IT_EXPECT_SERVER_TZ: ${{ matrix.server_tz }}
         run: |
           pytest -m database_integration tests/integration/database \

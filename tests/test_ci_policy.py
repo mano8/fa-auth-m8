@@ -198,6 +198,32 @@ def test_database_matrix_runs_postgresql_on_a_non_utc_server() -> None:
     assert run_step["env"]["FA_AUTH_IT_EXPECT_SERVER_TZ"] == "${{ matrix.server_tz }}"
 
 
+#: Workflow keys the runner itself reads, not the suite.
+RUNNER_ENV_KEYS = {"FORCE_JAVASCRIPT_ACTIONS_TO_NODE24"}
+
+
+def test_layer_b_environment_carries_only_the_suite_prefix() -> None:
+    """Every key the Layer B suite inherits carries its ``FA_AUTH_IT_`` prefix.
+
+    The suite loads ``Settings`` in the job's process environment, and
+    auth-sdk-m8 >= 3.5 refuses an unknown key within two edits of a setting
+    name: a workflow-level ``IT_DATABASE`` read as a typo of ``DB_DATABASE``
+    and every leg failed at import. Only the runner's own switches are exempt.
+    """
+    wf = _load_yaml(DATABASE_YAML)
+    job = wf["jobs"]["matrix"]
+    run_step = next(s for s in job["steps"] if "FA_AUTH_IT_MODE" in s.get("env", {}))
+    keys = {*wf.get("env", {}), *job.get("env", {}), *run_step["env"]}
+    stray = sorted(
+        key for key in keys - RUNNER_ENV_KEYS if not key.startswith("FA_AUTH_IT_")
+    )
+    assert not stray, (
+        f"database-integration.yaml passes {stray} to the Layer B suite; name "
+        "them FA_AUTH_IT_* so the SDK's unknown-key check cannot read them as "
+        "a misspelt setting."
+    )
+
+
 def test_database_matrix_does_not_fail_fast() -> None:
     """Every dialect's result is evidence; one failure must not cancel the rest."""
     wf = _load_yaml(DATABASE_YAML)
