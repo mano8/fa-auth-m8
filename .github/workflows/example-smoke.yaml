@@ -73,10 +73,15 @@ jobs:
 
       - name: Seed CI-only strong secrets (replace 'changethis' placeholders)
         # init.sh only copies the *.env.example templates verbatim — every
-        # secret is the literal placeholder 'changethis', which
+        # secret is the literal placeholder 'changethis' and every role name
+        # a compound 'changethis_<suffix>', which
         # auth_sdk_m8.core.config.CommonSettings unconditionally rejects
-        # (fail-closed, regardless of ENVIRONMENT). Without this, every
-        # container in the stack crashes on boot and never turns healthy.
+        # (fail-closed, regardless of ENVIRONMENT; auth-sdk-m8 >= 3.5 refuses
+        # any value that contains it). Without this, every container in the
+        # stack crashes on boot and never turns healthy. The script generates
+        # a value of the right settings class for each form and fails, naming
+        # the key, on a placeholder it cannot replace
+        # (tests/security/test_seed_ci_secrets.py runs it on every example).
         # The script seeds one value per *logical* secret, not per placeholder:
         # several 'changethis' occurrences are the two ends of one credential
         # (.env AUTH_DB_PASSWORD provisions the role auth.env DB_PASSWORD logs
