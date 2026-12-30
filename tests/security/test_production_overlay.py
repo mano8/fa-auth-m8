@@ -6,6 +6,8 @@ Traefik config and assert the hardening contract — no Docker required.
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import yaml
 
 from tests.security._compose import STACK, load_compose as _load_compose
@@ -132,8 +134,12 @@ def test_api_production_env_posture() -> None:
     assert env["STRICT_PRODUCTION_MODE"] == "true"
     assert env["SET_DOCS"] == "false"
     assert env["ALLOWED_HOSTS"]
-    # Internal http to auth over the Docker network is explicitly opted in.
-    assert env["ALLOW_INTERNAL_HTTP"] == "true"
+    # Internal http to auth names a single-label compose service, which needs
+    # no opt-in; the escape hatch stays unset so a dotted http host still fails.
+    assert "ALLOW_INTERNAL_HTTP" not in env
+    for key in ("JWKS_URI", "INTROSPECTION_URL"):
+        host = urlsplit(env[key]).hostname or ""
+        assert host and "." not in host, f"{key} must name a compose service"
     assert "localhost" not in env["BACKEND_CORS_ORIGINS"]
     assert env["PRIVATE_API_SECRET"] == "changethis"
 
