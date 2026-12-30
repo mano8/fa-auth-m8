@@ -81,9 +81,9 @@ asyncpg==0.31.0 \
     --hash=sha256:f6b56b91bb0ffc328c4e3ed113136cddd9deefdf5f79ab448598b9772831df44 \
     --hash=sha256:f890de5e1e4f7e14023619399a471ce4b71f5418cd67a51853b9910fdfa73696
     # via -r requirements_base.txt
-auth-sdk-m8==3.4.1 \
-    --hash=sha256:0b01fe63660c0221a4428d2cf377951038ef716beb55d07717888ca69d7ed2f9 \
-    --hash=sha256:cd6ba357c1be4e9cc9c6e90803eb841c06f899a1d7e358580064fd8a1aec78f4
+auth-sdk-m8==3.6.1 \
+    --hash=sha256:b4af65e7a265b10c45bc5cae3419180720d768e2333bdab89d48dbc4b369f7a5 \
+    --hash=sha256:e15dbe7f9c4072613f6d42397c72901f32f747c715cd7e5018f0def196ccc043
     # via -r requirements_base.txt
 bcrypt==5.0.0 \
     --hash=sha256:046ad6db88edb3c5ece4369af997938fb1c19d6a699b9c1b27b0db432faae4c4 \
