@@ -802,8 +802,10 @@ the stack back up.
 ## Service identity and mTLS (multi-host deployments)
 
 On a single trusted Docker host all services share `m8_app_network`; `http://` on
-container-DNS names (`http://auth_user_service:8000`) is acceptable and
-`ALLOW_INTERNAL_HTTP=true` is set in `auth.env.production.example` to acknowledge this.
+container-DNS names (`http://auth_user_service:8000`) is acceptable. From `auth-sdk-m8`
+3.6.1 a single-label service name needs no opt-in, so `api.env.production.example` leaves
+`ALLOW_INTERNAL_HTTP` unset: plain `http://` to a dotted host still refuses startup in
+`staging` and `production`.
 
 When services run on different hosts (separate VMs, Kubernetes, Docker Swarm multi-node),
 mTLS is the correct network-layer control. For the Traefik file-provider mTLS reference

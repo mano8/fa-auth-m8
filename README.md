@@ -614,7 +614,7 @@ Controls what happens to each security control when Redis is unavailable. All se
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
-| `AUTH_STRICT_MODE` | `false` | When `true`, overrides all per-control modes to `fail_closed` |
+| `AUTH_STRICT_MODE` | `true` under `ENVIRONMENT=production` or `STRICT_PRODUCTION_MODE=true`, else `false` | When `true`, overrides all per-control modes to `fail_closed`. Set it to `false` to keep the per-control modes in production; a control left `fail_open` is then a startup warning in production and fatal under `STRICT_PRODUCTION_MODE` |
 | `REFRESH_VALIDATION_FAILURE_MODE` | `fail_closed` | Refresh allowlist check unavailable → `fail_closed`: 503 \| `fail_open`: skip check |
 | `SESSION_WRITE_FAILURE_MODE` | `fail_closed` | Logout cannot end the session in the database → `fail_closed`: 503 \| `fail_open`: silent skip |
 | `RATE_LIMIT_FAILURE_MODE` | `fail_open` | Rate limiter unavailable → `fail_closed`: 503 \| `fail_open`: skip check |
@@ -877,14 +877,14 @@ placeholder fails closed immediately.
 | `EVENT_SIGNING_KEY` | `None` | **required** — boot fails without it | non-`changethis` required | non-`changethis` required |
 | `ENVIRONMENT` | `local` | `local` | `local` | `production` (overlay) |
 | `STRICT_PRODUCTION_MODE` | `false` | `false` | `false` | `true` (overlay) |
-| `ALLOWED_HOSTS` | `None` | no host check | `None` — Traefik `Host()` rules are primary | **required** (strict fatal if unset) |
+| `ALLOWED_HOSTS` | `None` | no host check | `None` — Traefik `Host()` rules are primary | **required** (fatal if unset under `ENVIRONMENT=production`) |
 | `ALLOWED_ORIGINS` | `["http://localhost:8080"]` | localhost | localhost | no `localhost` (prod fatal) |
 | `SET_DOCS` / `SET_OPEN_API` | `true` | on | on | **off** (gated in production) |
 | `HSTS_ENABLED` | `false` | never (local-blocked) | never | opt-in only (`HSTS_ENABLED=true`) |
 | `CONTENT_SECURITY_POLICY_ENABLED` | `false` | never (local-blocked) | never | opt-in only |
 | `SESSION_COOKIE_SECURE` | `false` | `false` | `false` | `true` (overlay) |
-| `ALLOW_INTERNAL_HTTP` | `false` | no check in `local` | Docker-network-only | `true` opt-in (single trusted Docker host) |
-| `AUTH_STRICT_MODE` | `false` | `false` | `false` | optionally `true` for fail-closed Redis ops |
+| `ALLOW_INTERNAL_HTTP` | `false` | no check outside `staging`/`production` | Docker-network-only | only for plain `http://` to a dotted host; a compose service name, `localhost` and loopback need none |
+| `AUTH_STRICT_MODE` | `true` under `ENVIRONMENT=production` or `STRICT_PRODUCTION_MODE=true`, else `false` | `false` | `true` (set in `auth.env.example`) | `true` (the production default, set explicitly in the overlay) |
 
 **Dev-only stacks.** The examples below are development/learning templates and must not be used
 as-is for production deployments:
