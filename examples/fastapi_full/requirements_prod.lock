@@ -85,9 +85,9 @@ asyncpg==0.31.0 \
     --hash=sha256:f6b56b91bb0ffc328c4e3ed113136cddd9deefdf5f79ab448598b9772831df44 \
     --hash=sha256:f890de5e1e4f7e14023619399a471ce4b71f5418cd67a51853b9910fdfa73696
     # via -r requirements_base.txt
-auth-sdk-m8[config,events,fastapi,issuer,observability,security]==3.6.1 \
-    --hash=sha256:b4af65e7a265b10c45bc5cae3419180720d768e2333bdab89d48dbc4b369f7a5 \
-    --hash=sha256:e15dbe7f9c4072613f6d42397c72901f32f747c715cd7e5018f0def196ccc043
+auth-sdk-m8[config,events,fastapi,issuer,observability,security]==3.6.2 \
+    --hash=sha256:0152653b1aa2a95bcf5c2d96fbaf152cd4c51966e3a7ec19e960234402bc9ef8 \
+    --hash=sha256:4f8256b21d35a9a151a9b6f9d52978863cde1d5d04ee36e7198b9a24bb5eb57f
     # via fastapi-m8
 bcrypt==5.0.0 \
     --hash=sha256:046ad6db88edb3c5ece4369af997938fb1c19d6a699b9c1b27b0db432faae4c4 \
@@ -320,9 +320,9 @@ dnspython==2.9.2 \
     --hash=sha256:8d4d39a513e649d634004ce4d39ade2352efcea472a0247535a5c2d18a9d7ba9 \
     --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8
     # via email-validator
-email-validator==2.3.0 \
-    --hash=sha256:80f13f623413e6b197ae73bb10bf4eb0908faf509ad8362c5edeb0be7fd450b4 \
-    --hash=sha256:9fc05c37f2f6cf439ff414f8fc46d917929974a82244c20eb10231ba60c54426
+email-validator==2.4.0 \
+    --hash=sha256:4454e41c4e1c6b6caee34a1dc71d5e736791562be8fd179b02e298f796522684 \
+    --hash=sha256:be487bc50bc3bd832a98515a55a15649d9bec06d954fa178663190714b6c4ee1
     # via
     #   -r requirements_base.txt
     #   auth-sdk-m8
@@ -332,9 +332,9 @@ fastapi==0.141.1 \
     # via
     #   auth-sdk-m8
     #   fastapi-m8
-fastapi-m8[db,mysql,postgres]==4.9.0 \
-    --hash=sha256:1435741ab13c7f103e34b7b4f99e1dfea3701f2d920f78b8afcee1180afaa033 \
-    --hash=sha256:4753b12ca740e30b015b4c78aa3281cf2276e13c90562f1ee0304fdc6ea0c640
+fastapi-m8[db,mysql,postgres]==4.10.0 \
+    --hash=sha256:bf439f42dfdbefcd43ac7dc37591a46e4d45b24a81140ed6a2b2a6973f4fe720 \
+    --hash=sha256:f6f3c50c3ab3db55518fe98c0c36570f662c0fd28e72e123c5920a9c6fe6520b
     # via -r requirements_base.txt
 google-auth==2.58.0 \
     --hash=sha256:55e30cf15e737de92c5323d78cda8a83fcd57e7ffbaf900c4600039fd60a80fd \
@@ -777,9 +777,9 @@ pydantic-core==2.46.5 \
     --hash=sha256:fc8515076c11f3cfdf4fb142dcca0fe384b1230a3b5415458ac84f3e0903ec13 \
     --hash=sha256:ff218293c9c806138dca139765e3b067621be52bcd93cdc14c7711be7ddc90a9
     # via pydantic
-pydantic-settings==2.15.0 \
-    --hash=sha256:0ba092c291c94baceb5eff768aa0d56400a457585bc0175925a5a5510303da42 \
-    --hash=sha256:694b793e84f766ba76a90ebdefc01d0a9a045dab0382bee70393da93712ad117
+pydantic-settings==2.16.4 \
+    --hash=sha256:4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75 \
+    --hash=sha256:673acf91cd87e608bdebb9fe45796ba643714357299f9484642d5601b145b508
     # via
     #   -r requirements_base.txt
     #   auth-sdk-m8
@@ -897,6 +897,7 @@ typing-extensions==4.16.0 \
     #   fastapi
     #   pydantic
     #   pydantic-core
+    #   pydantic-settings
     #   sqlalchemy
     #   sqlmodel
     #   typing-inspection

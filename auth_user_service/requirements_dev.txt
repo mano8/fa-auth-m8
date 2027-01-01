@@ -18,8 +18,8 @@ mypy>=2.3.1
 lizard==1.26.1
 
 # Async testing
-anyio>=4.14.2
-anyio[trio]>=4.14.2
+anyio>=4.16.0
+anyio[trio]>=4.16.0
 
 # Build tools (optional but OK in dev)
 setuptools>=84.0.0
