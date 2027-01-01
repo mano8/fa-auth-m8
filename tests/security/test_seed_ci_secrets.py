@@ -158,3 +158,29 @@ def test_a_placeholder_form_it_does_not_know_fails_by_key(tmp_path: Path) -> Non
     assert "auth.env:3: DB_HOST" in result.stderr
     assert "db-changethis-host" not in result.stderr
     assert "SESSION_SECRET" not in result.stderr
+
+
+@pytest.mark.security
+@pytest.mark.parametrize(
+    "line",
+    [
+        # The continuation of a multi-line JSON value: no KEY= at all.
+        '  "svc": {"secret": "changethis", "note": "Sentinel-9f3Kq"}',
+        # Text before the first '=' that is not a key name.
+        '  "url": "https://h.example/?a=Sentinel-9f3Kq", "secret": "changethis"',
+    ],
+)
+def test_a_leftover_line_without_a_key_is_named_by_number_only(
+    line: str, tmp_path: Path
+) -> None:
+    """A line that does not start with KEY= is never echoed, not even in part."""
+    (tmp_path / "auth.env").write_text(
+        f"SESSION_SECRET=changethis\n{line}\n", encoding="utf-8"
+    )
+
+    result = _seed(tmp_path)
+
+    assert result.returncode == 1
+    assert "auth.env:2: a line without KEY= still holds" in result.stderr
+    assert "Sentinel-9f3Kq" not in result.stderr
+    assert "svc" not in result.stderr and "url" not in result.stderr
