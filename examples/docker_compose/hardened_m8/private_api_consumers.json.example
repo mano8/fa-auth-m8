@@ -1,0 +1,1 @@
+{"media-service": {"secret": "sha256$changethis", "scopes": ["introspection", "event-stream", "api-key-introspection"]}}

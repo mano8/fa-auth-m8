@@ -6,6 +6,7 @@ Traefik config and assert the hardening contract — no Docker required.
 
 from __future__ import annotations
 
+import json
 from urllib.parse import urlsplit
 
 import yaml
@@ -19,13 +20,14 @@ AUTH_ENV = STACK / "auth.env.production.example"
 API_ENV = STACK / "api.env.production.example"
 ROOT_ENV = STACK / ".env.production.example"
 PROD_TRAEFIK = STACK / "traefik" / "production_dynamic_conf.yml"
+CONSUMERS_TEMPLATE = STACK / "private_api_consumers.json.example"
 
 
 # ── overlay shape ───────────────────────────────────────────────────────────
 
 
 def test_overlay_files_exist() -> None:
-    for p in (OVERLAY, AUTH_ENV, API_ENV, ROOT_ENV, PROD_TRAEFIK):
+    for p in (OVERLAY, AUTH_ENV, API_ENV, ROOT_ENV, PROD_TRAEFIK, CONSUMERS_TEMPLATE):
         assert p.is_file(), f"missing {p}"
 
 
@@ -80,6 +82,38 @@ def test_app_services_mount_production_env() -> None:
         v.startswith("./api.env.production:/opt/fastapi_full/.env")
         for v in api["volumes"]
     )
+
+
+def test_auth_service_mounts_the_consumer_registry_it_names() -> None:
+    """The overlay mounts the file ``PRIVATE_API_CONSUMERS_FILE`` names.
+
+    Production refuses to start with an empty registry, and a ``_FILE`` path
+    that is not mounted refuses it too, so the template's path and the mount
+    target must be the same file.
+    """
+    target = _parse_env(AUTH_ENV)["PRIVATE_API_CONSUMERS_FILE"]
+    volumes = _load_compose(OVERLAY)["services"]["auth_user_service"]["volumes"]
+    assert f"./secrets/private_api_consumers.json:{target}:ro" in volumes
+
+
+def test_consumer_registry_template_is_a_fail_closed_placeholder() -> None:
+    """The registry template is JSON whose secrets stay placeholders.
+
+    Its consumer id is the one the production consumer template presents as
+    ``INTERNAL_CLIENT_ID``, so a filled-in pair authenticates.
+    """
+    registry = json.loads(CONSUMERS_TEMPLATE.read_text(encoding="utf-8"))
+    assert registry
+    for entry in registry.values():
+        assert "changethis" in entry["secret"]
+        assert entry["scopes"]
+    assert _parse_env(API_ENV)["INTERNAL_CLIENT_ID"] in registry
+
+
+def test_consumer_registry_directory_is_gitignored() -> None:
+    """The filled-in registry under ``secrets/`` is never committed."""
+    ignored = (STACK / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "secrets/" in ignored
 
 
 def test_overlay_documents_migration_decision() -> None:

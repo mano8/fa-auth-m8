@@ -8,6 +8,7 @@ mysql_db/*
 db/*
 redis/*
 keys/
+secrets/
 traefik/certs/*.pem
 traefik/certs/*.crt
 traefik/certs/*.key
