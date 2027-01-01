@@ -14,6 +14,132 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.0] - 2027-01-01
+
+Platform release: the issuer moves to `auth-sdk-m8` `3.6.2` and the bundled
+examples to `fastapi-m8` `4.10.0`. The SDK now validates every one of its
+settings against a class, refuses the `changethis` placeholder in any value
+and refuses mistyped environment keys. No endpoint, schema or migration
+changes; `CONTRACT_VERSION` stays `"2.0"`. A deployment that starts on
+`2.5.2` can still refuse to start on `2.6.0`: work through *Operator action
+before upgrading* first. Every refusal names the setting, never its value.
+
+### Operator action before upgrading
+
+Check each item against every env file and secret source of the issuer, and
+of each consumer built on `fastapi-m8` `4.9.0` or later.
+
+1. **Remove every `changethis` placeholder**, compound forms included
+   (`DB_USER=changethis_auth_user`), from every value, in every environment.
+   The error is `Placeholder value 'changethis' in <FIELD>`.
+2. **Make the SDK secrets meet their class.**
+   - `ACCESS_SECRET_KEY`, `REFRESH_SECRET_KEY`, `REFRESH_SECRET_KEY_OLD` and
+     `EVENT_SIGNING_KEY`: 32–4096 characters from `A-Z a-z 0-9 . _ ~ -`, with
+     an upper, a lower, a digit and one of `. _ ~ -`. A `!` or any other
+     symbol is refused.
+   - `DB_PASSWORD` and `REDIS_PASSWORD`: 8–1024 characters with an upper, a
+     lower, a digit and a symbol, and no whitespace, `$`, `#`, quotes or
+     backslash.
+   - Every one of these values is distinct from the others.
+   - A refresh key that predates the class cannot stay as
+     `REFRESH_SECRET_KEY_OLD`: replacing it signs every user out once.
+   - The issuer's own secrets (`FIRST_SUPERUSER_PASSWORD`,
+     `PRIVATE_API_SECRET`, `SESSION_SECRET`, `TOKENS_ENCRYPTION_KEY`) are
+     still checked by their `2.5.2` rules; `2.7.0` moves them to the
+     classes. The compose templates already describe them in the class
+     form: generate new ones that way now.
+   - `PRIVATE_API_SECRET` is also held by each consumer, whose `fastapi-m8`
+     settings check it against the key class. A value the issuer accepts,
+     such as one with a `!`, can refuse the consumer's startup.
+3. **Write `ACCESS_KEY_ID` without surrounding whitespace.** `2.5.2` trimmed
+   a padded value; `2.6.0` refuses it (`valid key id identifier`).
+4. **Rename or remove undeclared environment keys** that sit in a setting's
+   namespace or within two edits of a setting name (`DB_PASSWD`,
+   `ACESS_SECRET_KEY`). The SDK used to ignore such a key in the process
+   environment, which is how compose passes `env_file`, so the setting fell
+   back to its default.
+5. **In production, set `ALLOWED_HOSTS`.** An empty value now refuses
+   startup under `ENVIRONMENT=production`, not only under
+   `STRICT_PRODUCTION_MODE`.
+6. **In production, `AUTH_STRICT_MODE` now defaults to `true`.** Every
+   Redis-dependent control fails closed, so a Redis outage answers `503`
+   where `RATE_LIMIT_FAILURE_MODE=fail_open` used to let requests through.
+   To keep the per-control modes, set `AUTH_STRICT_MODE=false`; a control
+   left `fail_open` is then a startup warning in production and fatal under
+   `STRICT_PRODUCTION_MODE`.
+7. **Plain `http://` to a dotted host needs `ALLOW_INTERNAL_HTTP=true`**
+   (`FRONTEND_HOST`, `BACKEND_HOST`, `VAULT_ADDR`, a consumer's `JWKS_URI`);
+   a single-label service name, `localhost` and loopback need nothing. A
+   non-ASCII host needs `https`; write an IDN host in punycode.
+8. **With Vault:** `SECRET_PROVIDER` is `env` or `vault`, and `VAULT_TOKEN`
+   (`VAULT_DEV_TOKEN` in `vault_dev_m8`) has the transport form of item 2.
+   A legacy `s.` token or a dev-mode `root` token is refused.
+
+### Changed
+
+- **`auth-sdk-m8` `>=3.6.2,<4.0.0`** (was `>=3.4.1`) (#175, #188). `3.6.2`
+  reads a `<FIELD>_FILE` key written in the mounted env file and decodes a
+  JSON value read from such a file; both were refused before.
+- The bundled examples, the Layer B example install and `DOCKERHUB.md`
+  require `fastapi-m8` `>=4.10.0,<5.0.0`. The example's tests import no
+  `auth_sdk_m8`: they use `fastapi_m8.testing.dotenv_lookup_disabled()`
+  (#188).
+- `pydantic-settings` `>=2.16.4` and `email-validator` `>=2.4.0` in the
+  service and the full example; `anyio` `>=4.16.0` in the dev requirements
+  (#188). The shipped lock moves `auth-sdk-m8` to `3.6.2`,
+  `pydantic-settings` to `2.16.4` and `email-validator` to `2.4.0`; the
+  example's lock also moves `fastapi-m8` to `4.10.0`. No email address that
+  `2.3.0` accepted through `EmailStr` was found to be refused by `2.4.0`.
+- The functions the lizard gate had baselined are split into named helpers,
+  with no change in behaviour, order, locking or responses (#169). CI now
+  runs lizard with Codacy's limits (cyclomatic complexity 10, 50 lines per
+  function) (#167).
+
+### Fixed
+
+- **The nightly `Database integration` workflow is green again** (#171). It
+  had failed since 2026-12-21: its `IT_DATABASE`, `IT_USER` and
+  `IT_PASSWORD` keys reached the suite's process environment, where SDK
+  `3.6.1` read them as misspelt `DB_*` settings. They are `FA_AUTH_IT_*`,
+  and a policy test keeps the workflow to that prefix. Layer B also hides the
+  issuer's test settings while it loads the example consumer.
+- **The `hardened_m8` production posture boots with the consumer registry
+  in a file** (#190). `docker-compose.production.yml` now mounts
+  `secrets/private_api_consumers.json` at the path `auth.env.production`
+  names in `PRIVATE_API_CONSUMERS_FILE`; before, the issuer refused to start
+  on the missing file. Create it from the new
+  `private_api_consumers.json.example` (*Production deployment* in the stack
+  README); `secrets/` is gitignored.
+- **`seed-ci-secrets.sh` writes values the settings classes accept** (#173):
+  `Xz9-` keys instead of `Xz9!`, and `ci_<suffix>` for each compound
+  `changethis_<suffix>` identifier. It fails, naming the file and key, when a
+  placeholder is left. The message gives the line number and key, or
+  `a line without KEY=`; a line's value is never printed (#186).
+
+### Documentation
+
+- The `# Value:` comments of the 28 compose env templates state the class
+  rules. The root README's secret-generation commands always produce an
+  accepted key; `token_urlsafe(32)` lacked a `-` or `_` about one time in
+  four (#173).
+- The README and the compose templates describe the SDK `3.6.x` rules for
+  `AUTH_STRICT_MODE` (its production default), `ALLOWED_HOSTS` (fatal when
+  empty in production) and `ALLOW_INTERNAL_HTTP` (only for a dotted host).
+  The `hardened_m8` production consumer template leaves
+  `ALLOW_INTERNAL_HTTP` unset: it reaches the issuer by its compose service
+  name, and a dotted `http://` host still refuses startup (#177).
+- Published-image pins move to `tepochtli/fa-auth-m8:2.6.0`.
+
+### CI
+
+- Each maintained-example smoke logs the runner's Docker Engine and Compose
+  versions (#165).
+- `actions/setup-python` 7.1.0 (#180), `codecov/codecov-action` 7.2.0
+  (#184) and `sigstore/cosign-installer` 4.1.4 (#183). The image signing
+  step now installs cosign `3.1.5` (was `3.0.6`).
+
+---
+
 ## [2.5.2] - 2026-12-16
 
 Patch release for a defect seen live on `2.5.1` (`D-X13-3`): a provider
