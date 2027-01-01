@@ -421,6 +421,30 @@ When deploying publicly, replace `traefik/dynamic_conf.yml` with `traefik/produc
 
 Also update the `Host` rules in the production config to match your actual FQDN.
 
+**Consumer registry file.** `docker-compose.production.yml` mounts
+`secrets/private_api_consumers.json` read-only at
+`/run/secrets/private_api_consumers.json`, the path `auth.env.production` names in
+`PRIVATE_API_CONSUMERS_FILE`. The registry stays out of the env file, and the
+issuer refuses to start in production while it is empty. Create it before the
+first `up`:
+
+```bash
+mkdir -p secrets
+cp private_api_consumers.json.example secrets/private_api_consumers.json
+```
+
+Replace the `sha256$changethis` placeholder with each consumer's hashed secret,
+generated as the repository README describes (*Provisioning the
+`API_KEY_INTROSPECTION` scope*, step 1). The consumer holds the plain secret as
+its `PRIVATE_API_SECRET`. The file holds JSON, the same text as
+`PRIVATE_API_CONSUMERS`: a consumer id maps to `secret` and `scopes`. Invalid JSON
+refuses startup, and the error names the key, never the contents. `secrets/` is
+gitignored. If the file is missing, Compose mounts an empty directory in its
+place, and the issuer refuses to start rather than run without consumers.
+Compose also leaves that directory on the host: remove it
+(`rmdir secrets/private_api_consumers.json`) before copying the template, or
+`cp` puts the file inside it.
+
 **Socketless by design.** The production path — whether you apply `docker-compose.production.yml` or copy `production_dynamic_conf.yml` over `dynamic_conf.yml` — never mounts `/var/run/docker.sock`. Traefik routes via the **file provider only** (`traefik.yml` declares no `docker` provider); backends are declared statically and resolve over Docker DNS by container name (`http://auth_user_service:8000`), so no socket mount and no per-container `traefik.*` discovery labels are needed. Mounting the socket — even read-only — grants the Docker API, which is equivalent to host root. This contract is locked by `tests/security/test_socketless_traefik.py`.
 
 ---
@@ -458,6 +482,7 @@ and maximum length and allowed characters. Real env files are gitignored and nev
 | `api.env.production.example` → `api.env.production` | `fastapi_full` (via `docker-compose.production.yml`) | `DB_USER`, `DB_PASSWORD`, `REFRESH_SECRET_KEY`, `PRIVATE_API_SECRET`, `EVENT_SIGNING_KEY` |
 | `auth.env.example` → `auth.env` | `auth_user_service` | `DB_USER`, `DB_PASSWORD`, `REDIS_PASSWORD`, `ACCESS_KEY_ID`, `REFRESH_SECRET_KEY`, `FIRST_SUPERUSER_PASSWORD`, `PRIVATE_API_SECRET`, `SESSION_SECRET`, `TOKENS_ENCRYPTION_KEY`, `EVENT_SIGNING_KEY` |
 | `auth.env.production.example` → `auth.env.production` | `auth_user_service` (via `docker-compose.production.yml`) | `DB_USER`, `DB_PASSWORD`, `REDIS_PASSWORD`, `ACCESS_KEY_ID`, `REFRESH_SECRET_KEY`, `FIRST_SUPERUSER_PASSWORD`, `PRIVATE_API_SECRET`, `SESSION_SECRET`, `TOKENS_ENCRYPTION_KEY`, `EVENT_SIGNING_KEY` |
+| `private_api_consumers.json.example` → `secrets/private_api_consumers.json` | `auth_user_service` (mounted by `docker-compose.production.yml` as `PRIVATE_API_CONSUMERS_FILE`) | each consumer's `secret` (`sha256$changethis`) |
 | `grafana.env.example` → `grafana.env` | `grafana` | `GF_SECURITY_ADMIN_PASSWORD` |
 | `test.env.example` → `test.env` | the live security tests (`shared_live_tests`), not a container | `LIVE_TEST_ADMIN_EMAIL`, `LIVE_TEST_ADMIN_PASSWORD`, `LIVE_TEST_PRIVATE_API_SECRET`, `LIVE_TEST_REFRESH_SECRET_KEY` |
 

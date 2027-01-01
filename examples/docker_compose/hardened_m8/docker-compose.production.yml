@@ -94,6 +94,10 @@ services:
       - ./auth.env.production:/opt/auth_user_service/.env:ro
       - ./shared_migrations:/opt/shared_migrations
       - ./keys:/opt/keys:ro
+      # The per-consumer private-API registry that auth.env.production names
+      # in PRIVATE_API_CONSUMERS_FILE, kept out of the env file. Create it from
+      # private_api_consumers.json.example (gitignored under secrets/).
+      - ./secrets/private_api_consumers.json:/run/secrets/private_api_consumers.json:ro
 
   fastapi_full:
     # The bundled example consumer. A real deployment replaces this with its own

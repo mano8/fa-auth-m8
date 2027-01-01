@@ -23,6 +23,8 @@ overlay depends on a file mount outranking a plaintext value while a misconfigur
 mount must never silently fall back.
 """
 
+import json
+
 import pytest
 from pydantic import SecretStr
 
@@ -216,3 +218,71 @@ def test_file_sourced_secret_is_masked(
     for field in s.secret_fields:
         public.pop(field, None)
     assert "super-sensitive" not in str(public)
+
+
+# ── structured values and the .env layout (auth-sdk-m8 >= 3.6.2) ─────────────
+
+_REGISTRY = {
+    "example-api": {
+        "secret": "Aa1-consumer-secret-from-a-json-file-32",
+        "scopes": ["introspection", "event-stream"],
+    }
+}
+
+
+def test_consumer_registry_sourced_from_a_json_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """``PRIVATE_API_CONSUMERS`` (a mapping) reads its JSON mount.
+
+    The production template names ``PRIVATE_API_CONSUMERS_FILE``. Before
+    auth-sdk-m8 3.6.2 the file's text reached the mapping as a string and
+    refused startup.
+    """
+    registry = tmp_path / "private_api_consumers.json"
+    registry.write_text(json.dumps(_REGISTRY), encoding="utf-8")
+    monkeypatch.delenv("PRIVATE_API_CONSUMERS", raising=False)
+    monkeypatch.setenv("PRIVATE_API_CONSUMERS_FILE", str(registry))
+
+    s = _make_without()
+
+    entry = s.PRIVATE_API_CONSUMERS["example-api"]
+    assert entry.scopes == ["introspection", "event-stream"]
+    assert isinstance(entry.secret, SecretStr)
+    assert entry.secret.get_secret_value() == _REGISTRY["example-api"]["secret"]
+
+
+def test_file_keys_in_the_mounted_env_file_are_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """The overlay's layout: ``_FILE`` keys in the file mounted as ``.env``.
+
+    ``docker-compose.production.yml`` passes ``auth.env.production`` with
+    ``env_file:`` and also mounts it as the service's ``.env``. Before
+    auth-sdk-m8 3.6.2 any ``_FILE`` key in that file refused startup as an
+    extra input.
+    """
+    registry = tmp_path / "private_api_consumers.json"
+    registry.write_text(json.dumps(_REGISTRY), encoding="utf-8")
+    secret = tmp_path / "private_api_secret"
+    secret.write_text("Aa1-private-api-secret-via-dotenv-32c!\n", encoding="utf-8")
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        f"PRIVATE_API_CONSUMERS_FILE={registry}\nPRIVATE_API_SECRET_FILE={secret}\n",
+        encoding="utf-8",
+    )
+    for name in ("PRIVATE_API_CONSUMERS", "PRIVATE_API_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(f"{name}_FILE", raising=False)
+    kwargs = {k: v for k, v in _VALID_SETTINGS.items() if k != "PRIVATE_API_SECRET"}
+
+    s = Settings(_env_file=str(dotenv), **kwargs)
+
+    assert (
+        s.PRIVATE_API_SECRET.get_secret_value()
+        == "Aa1-private-api-secret-via-dotenv-32c!"
+    )
+    assert s.PRIVATE_API_CONSUMERS["example-api"].scopes == [
+        "introspection",
+        "event-stream",
+    ]
