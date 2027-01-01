@@ -187,7 +187,7 @@ services:
 Install the consumer helper package:
 
 ```sh
-pip install "fastapi-m8>=4.9.0,<5.0.0"
+pip install "fastapi-m8>=4.10.0,<5.0.0"
 ```
 
 Minimal auth dependency setup:
