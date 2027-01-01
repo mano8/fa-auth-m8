@@ -139,13 +139,18 @@ for f in .env auth.env api.env grafana.env; do
 done
 
 # Fail here, naming the file and key (never the value), rather than let a
-# placeholder form this script does not know stop a container at boot.
+# placeholder form this script does not know stop a container at boot. Only a
+# line that starts with KEY= is named by its key. Any other line, such as the
+# continuation of a multi-line JSON value, is named by its number alone: its
+# text can hold a value, so none of it is printed.
 left=0
 for f in .env auth.env api.env grafana.env; do
     [ -f "$f" ] || continue
     while IFS= read -r hit; do
         echo "ERROR: $f:${hit%%:*}: ${hit#*:} still holds a 'changethis' placeholder" >&2
         left=1
-    done < <(grep -n -i 'changethis' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | sed -E 's/^([0-9]+):([^=]*)=.*/\1:\2/')
+    done < <(grep -n -i 'changethis' "$f" | grep -v '^[0-9]*:[[:space:]]*#' |
+        sed -E -e 's/^([0-9]+):[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\1:\2/' -e t \
+            -e 's/^([0-9]+):.*/\1:a line without KEY=/')
 done
 exit "$left"
