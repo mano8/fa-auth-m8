@@ -127,7 +127,7 @@ jobs:
 
       - name: Install cosign
         if: github.event_name != 'workflow_dispatch'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign published image (keyless OIDC)
         if: github.event_name != 'workflow_dispatch'
